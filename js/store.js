@@ -1,6 +1,10 @@
 // 資料層：雲端模式用 Firestore（內建離線快取，離線新增會在連線後自動上傳），
 // 未設定 Firebase 時用 localStorage 的本機模式。
-import { firebaseConfig } from './config.js';
+import { firebaseConfig as cloudConfig } from './config.js';
+
+// 本機開發預覽：http://localhost:5173/?local 會改用本機模式（不連 Firebase）
+const forceLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('local');
+const firebaseConfig = forceLocal ? null : cloudConfig;
 
 export const COLLS = ['trips', 'expenses', 'exchanges', 'categories'];
 const LS_KEY = 'travelapp:local:v1';

@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -38,7 +38,7 @@ const md = (d) => d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : '';
 const wd = (d) => '日一二三四五六'[new Date(d + 'T00:00:00').getDay()];
 const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
 const gradient = (name) => { const [a, b] = GRADIENTS[hash(name) % GRADIENTS.length]; return `linear-gradient(135deg, ${a}, ${b})`; };
-const avatarColor = (n) => n === ME ? '#1E2128' : AVATAR_COLORS[hash(n) % AVATAR_COLORS.length];
+const avatarColor = (n) => n === ME ? 'var(--me, #1E2128)' : AVATAR_COLORS[hash(n) % AVATAR_COLORS.length];
 const avatar = (n) => `<span class="avatar" style="background:${avatarColor(n)}">${esc(n.slice(0, 1))}</span>`;
 const prefs = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem('travelapp:pref:' + k)) ?? d; } catch { return d; } },
@@ -88,8 +88,11 @@ const tripDays = (t) => (t.start && t.end ? dayDiff(t.start, t.end) + 1 : 0);
 function applyTheme() {
   const pref = prefs.get('theme', 'auto');
   const dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const glass = prefs.get('style', 'glass') === 'glass';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $$('meta[name="theme-color"]').forEach(m => m.setAttribute('content', dark ? '#131519' : '#F4F1EA'));
+  document.documentElement.dataset.style = glass ? 'glass' : 'classic';
+  const bar = glass ? (dark ? '#0D1020' : '#EEF0F6') : (dark ? '#131519' : '#F4F1EA');
+  $$('meta[name="theme-color"]').forEach(m => m.setAttribute('content', bar));
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
@@ -463,7 +466,8 @@ function viewSettings() {
 
   <div class="section-title"><span>外觀</span></div>
   <div class="card rise" style="--i:3;padding:14px">
-    <div class="chips">${[['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([k, l]) => `<button class="chip ${theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div>
+    <div class="field"><span>顏色</span><div class="chips">${[['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([k, l]) => `<button class="chip ${theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="field" style="margin-top:14px"><span>風格</span><div class="chips">${[['glass', '玻璃'], ['classic', '經典']].map(([k, l]) => `<button class="chip ${prefs.get('style', 'glass') === k ? 'on' : ''}" data-act="style" data-v="${k}">${l}</button>`).join('')}</div></div>
   </div>
 
   <p class="muted" style="text-align:center;font-size:12px;margin-top:28px">旅帳 v${APP_VERSION} · ${counts}</p>
@@ -1094,6 +1098,7 @@ const actions = {
   'edit-cat': (el) => openCategory(el.dataset.name),
   'cat-move': (el) => moveCategory(el.dataset.name, +el.dataset.dir),
   'theme': (el) => { prefs.set('theme', el.dataset.v); applyTheme(); render(null, false); },
+  'style': (el) => { prefs.set('style', el.dataset.v); applyTheme(); render(null, false); },
   'import-json': importJson,
   'import-csv': importCsv,
   'export-json': exportJson,

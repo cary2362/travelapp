@@ -339,3 +339,125 @@ html[data-dir="tab-prev"]::view-transition-new(panel) { animation-name: vt-in-le
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ==================================================================
+   玻璃風格（data-style="glass"）
+   省電原則：
+   - 背景光暈是靜態的（不做動畫），固定在一層不會重繪的圖層
+   - 真正的 backdrop-filter 模糊只用在會蓋住捲動內容的元素：
+     頂部列、分頁切換、浮動按鈕、底部面板、提示訊息
+   - 卡片/清單只用半透明＋亮邊，不模糊（後面只有靜態背景，模糊也看不出差別）
+   ================================================================== */
+:root[data-style="glass"] {
+  --bg: #EEF0F6;
+  --surface: rgba(255, 255, 255, .5);
+  --surface-2: rgba(255, 255, 255, .5);
+  --glass-bar: rgba(246, 247, 252, .66);
+  --glass-edge: rgba(255, 255, 255, .85);
+  --glass-line: rgba(30, 40, 80, .07);
+  --line: rgba(30, 40, 80, .08);
+  --shadow: 0 1px 1px rgba(30, 40, 90, .04), 0 10px 30px rgba(40, 50, 110, .08);
+  --blur: blur(22px) saturate(180%);
+  --radius: 22px;
+}
+:root[data-style="glass"][data-theme="dark"] {
+  --bg: #0D1020;
+  --surface: rgba(255, 255, 255, .075);
+  --surface-2: rgba(255, 255, 255, .09);
+  --glass-bar: rgba(18, 21, 38, .58);
+  --glass-edge: rgba(255, 255, 255, .14);
+  --glass-line: rgba(255, 255, 255, .06);
+  --line: rgba(255, 255, 255, .08);
+  --shadow: 0 1px 1px rgba(0, 0, 0, .2), 0 12px 32px rgba(0, 0, 0, .35);
+}
+
+/* 靜態彩色光暈背景（獨立合成層，捲動時不重繪） */
+:root[data-style="glass"] body::before {
+  content: ""; position: fixed; inset: -10vh -10vw; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(42vmax 42vmax at 8% 6%, rgba(255, 170, 130, .75), transparent 60%),
+    radial-gradient(46vmax 46vmax at 96% 18%, rgba(140, 130, 255, .62), transparent 62%),
+    radial-gradient(50vmax 50vmax at 30% 96%, rgba(90, 195, 235, .6), transparent 62%),
+    radial-gradient(38vmax 38vmax at 92% 88%, rgba(255, 140, 195, .5), transparent 60%),
+    var(--bg);
+  transform: translateZ(0);
+}
+:root[data-style="glass"][data-theme="dark"] body::before {
+  background:
+    radial-gradient(42vmax 42vmax at 6% 4%, rgba(255, 110, 80, .28), transparent 60%),
+    radial-gradient(48vmax 48vmax at 98% 20%, rgba(110, 90, 255, .34), transparent 62%),
+    radial-gradient(50vmax 50vmax at 26% 98%, rgba(30, 170, 200, .26), transparent 62%),
+    radial-gradient(36vmax 36vmax at 94% 90%, rgba(220, 80, 160, .2), transparent 60%),
+    var(--bg);
+}
+:root[data-style="glass"] body { background: transparent; }
+
+/* 卡片類：半透明＋亮邊（不模糊） */
+:root[data-style="glass"] :is(.card, .items, .list, .kpi, .trip-card, .search) {
+  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .5);
+}
+:root[data-style="glass"][data-theme="dark"] :is(.card, .items, .list, .kpi, .trip-card, .search) {
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+:root[data-style="glass"] .item + .item::before,
+:root[data-style="glass"] .row-btn + .row-btn::before { background: var(--glass-line); }
+:root[data-style="glass"] .chip { background: var(--surface); box-shadow: inset 0 0 0 1px var(--glass-edge); }
+:root[data-style="glass"] .chip.on { background: var(--text); box-shadow: none; }
+:root[data-style="glass"] .chip.cat.on { background: var(--c); }
+:root[data-style="glass"] .sync { background: var(--surface); border: 1px solid var(--glass-edge); }
+
+/* 主視覺卡：加一道玻璃高光 */
+:root[data-style="glass"] .hero {
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: 0 18px 40px rgba(60, 40, 120, .25), inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+:root[data-style="glass"] .hero::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(160deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 45%);
+}
+
+/* ---- 以下是真正有模糊的元素（數量刻意控制） ---- */
+:root[data-style="glass"] .appbar {
+  background: var(--glass-bar);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border-bottom: 1px solid var(--glass-line);
+}
+:root[data-style="glass"] .seg {
+  background: var(--glass-bar);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-edge);
+}
+:root[data-style="glass"] .seg .pill { background: rgba(255, 255, 255, .9); }
+:root[data-style="glass"][data-theme="dark"] .seg .pill { background: rgba(255, 255, 255, .16); }
+:root[data-style="glass"] .fab {
+  background: color-mix(in srgb, var(--accent) 82%, transparent);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid rgba(255, 255, 255, .35);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--accent) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+:root[data-style="glass"] .sheet {
+  background: var(--glass-bar);
+  backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-top: 1px solid var(--glass-edge);
+}
+:root[data-style="glass"] .backdrop { background: rgba(10, 14, 30, .22); }
+:root[data-style="glass"] .sheet :is(.field input, .field select, .field textarea, .input, .amount-box) {
+  background: rgba(255, 255, 255, .55); box-shadow: inset 0 0 0 1px var(--glass-edge);
+}
+:root[data-style="glass"][data-theme="dark"] .sheet :is(.field input, .field select, .field textarea, .input, .amount-box) {
+  background: rgba(255, 255, 255, .07);
+}
+:root[data-style="glass"] .toast {
+  background: color-mix(in srgb, var(--text) 78%, transparent);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+
+/* 不支援模糊的瀏覽器：改用較不透明的底色，維持可讀性 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-style="glass"] :is(.appbar, .seg, .sheet) { background: var(--bg); }
+}
+:root[data-style="glass"] .avatar { border-color: rgba(255, 255, 255, .9); }
+:root[data-style="glass"][data-theme="dark"] .avatar { border-color: #1A1D30; }
+:root[data-theme="dark"] { --me: #5B6CB8; }
