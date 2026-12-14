@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.1.1';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
