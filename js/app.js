@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.1.2';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -234,7 +234,7 @@ function viewTrip(r) {
     ${budgetHtml}
   </section>
   <nav class="seg">
-    <span class="pill" style="transform:translateX(${tabIdx * 100}%)"></span>
+    <span class="pill" data-to="${tabIdx}" style="transform:translateX(${(ui.pillFrom ?? tabIdx) * 100}%)"></span>
     ${TABS.map(k => `<a href="#/trip/${encodeURIComponent(trip.id)}/${k}" class="${k === r.tab ? 'on' : ''}">${TAB_LABEL[k]}</a>`).join('')}
   </nav>
   <div class="tab-panel">${panel}</div>
@@ -500,6 +500,11 @@ function render(dir, animateIn = false) {
     if (!view) { app.innerHTML = '<main id="view"></main>'; view = $('#view'); }
     view.innerHTML = html;
     view.classList.toggle('animate-in', animateIn);
+    const pill = $('.seg .pill', view);
+    if (pill && ui.pillFrom != null) {
+      requestAnimationFrame(() => requestAnimationFrame(() => { pill.style.transform = `translateX(${pill.dataset.to * 100}%)`; }));
+    }
+    ui.pillFrom = null;
     if (keep) { const q = $('#q'); q.focus(); try { q.setSelectionRange(keep.pos, keep.pos); } catch { /* ignore */ } }
     if (animateIn) countUp(view);
   };
@@ -536,6 +541,8 @@ function onNavigate() {
   const pageChange = !prev || prev.name !== next.name || prev.id !== next.id;
   if (pageChange) { ui.filterCat = ''; ui.search = ''; }
   ui.route = next;
+  // 切換分頁時，膠囊先畫在舊位置，畫面換好後再滑過去
+  ui.pillFrom = dir?.startsWith('tab') ? TABS.indexOf(prev.tab) : null;
   render(dir, pageChange || dir?.startsWith('tab'));
   if (pageChange) window.scrollTo(0, 0);
   else if (dir?.startsWith('tab')) {
