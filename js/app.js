@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.1.2';
+const APP_VERSION = '2.2.0';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -129,16 +129,11 @@ function navDir(prev, next) {
 }
 
 /* ==================== 畫面組合 ==================== */
-const ui = { filterCat: '', search: '', route: null };
+const ui = { filterCat: '', search: '', route: null, scroll: {}, tapped: null, seen: false };
 let authed = false;
 
-function syncPill() {
-  const st = S.status;
-  if (st.mode === 'local') return '<span class="sync offline"><i></i>本機</span>';
-  if (!st.online) return '<span class="sync offline"><i></i>離線</span>';
-  if (st.pending) return '<span class="sync pending"><i></i>上傳中</span>';
-  return '<span class="sync"><i></i>已同步</span>';
-}
+// 內容由 updateSync() 填入，狀態改變時不必重畫整頁
+const syncPill = () => '<span class="sync" data-sync><i></i><span></span></span>';
 
 function viewLogin() {
   return `<div class="login">
@@ -164,7 +159,7 @@ function viewHome() {
     const t = tripTotals(active);
     const inTrip = active.start <= today;
     const tag = inTrip ? `旅行中 · Day ${dayDiff(active.start, today) + 1}` : `倒數 ${dayDiff(today, active.start)} 天`;
-    hero = `<a class="hero rise" style="--i:0;--g:${gradient(active.name)};display:block;text-decoration:none" href="#/trip/${encodeURIComponent(active.id)}">
+    hero = `<a class="hero rise" style="--i:0;--g:${gradient(active.name)};display:block;text-decoration:none" href="#/trip/${encodeURIComponent(active.id)}" data-id="${esc(active.id)}">
       <span class="tag">${tag}</span>
       <h2>${esc(active.name)}</h2>
       <div class="sub">${md(active.start)} – ${md(active.end)} · ${tripDays(active)} 天${active.members?.length ? ` · ${active.members.length + 1} 人` : ''}</div>
@@ -234,7 +229,7 @@ function viewTrip(r) {
     ${budgetHtml}
   </section>
   <nav class="seg">
-    <span class="pill" data-to="${tabIdx}" style="transform:translateX(${(ui.pillFrom ?? tabIdx) * 100}%)"></span>
+    <span class="pill" style="transform:translateX(${tabIdx * 100}%)"></span>
     ${TABS.map(k => `<a href="#/trip/${encodeURIComponent(trip.id)}/${k}" class="${k === r.tab ? 'on' : ''}">${TAB_LABEL[k]}</a>`).join('')}
   </nav>
   <div class="tab-panel">${panel}</div>
@@ -475,111 +470,280 @@ function viewSettings() {
 }
 
 /* ==================== 渲染 ==================== */
+const root = document.documentElement;
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let renderQueued = false;
+let activeVT = null;      // 進行中的頁面切換
+let lastHtml = '';
 function scheduleRender() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; render(null, false); });
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    // 切換動畫播放中先不重畫，播完再補，避免動畫被打斷
+    if (activeVT) activeVT.finished.finally(scheduleRender); else render();
+  });
 }
 
-function render(dir, animateIn = false) {
+/** 上傳狀態只改標籤本身，不重畫整頁 */
+function updateSync() {
+  const st = S.status;
+  const [cls, label] = st.mode === 'local' ? ['offline', '本機'] : !st.online ? ['offline', '離線'] : st.pending ? ['pending', '上傳中'] : ['', '已同步'];
+  $$('[data-sync]').forEach(el => {
+    el.className = `sync ${cls}`;
+    if (el.lastElementChild.textContent !== label) el.lastElementChild.textContent = label;
+  });
+}
+
+/**
+ * dir：切換方向（forward/back/tab-next/tab-prev/fade），null = 直接更新
+ * enter：剛進入這個畫面（播放圖表與數字動畫）；scroll：換好後的捲動位置（數字或函式）
+ * morph：{ from, to } 卡片變形用的元素選擇器；before：換畫面前要做的事（例如換主題）
+ */
+function render({ dir = null, enter = false, page = false, scroll = null, morph = null, pillFrom = null, before = null } = {}) {
   const app = $('#app');
   if (S.status.mode === 'cloud' && !authed && S.status.user === null && S.status.ready) {
     app.innerHTML = viewLogin();
+    lastHtml = '';
     return;
   }
   if (!S.status.user) return;
-  const r = parseRoute();
-  const html = r.name === 'trip' ? viewTrip(r) : r.name === 'settings' ? viewSettings() : viewHome();
+  if (S.status.ready && !ui.seen) { ui.seen = true; enter = page = true; }   // 資料第一次到齊
+  const animated = dir && document.startViewTransition && !reduceMotion();
+  const build = () => { const r = parseRoute(); return r.name === 'trip' ? viewTrip(r) : r.name === 'settings' ? viewSettings() : viewHome(); };
 
   const swap = () => {
-    // 保留搜尋框的輸入狀態
+    before?.();
+    const html = build();
+    let view = $('#view');
+    // 內容沒變就不重畫（例如只有同步狀態改變），省電也不會打斷動畫
+    if (view && !dir && !enter && html === lastHtml) { updateSync(); return; }
+    // 保留搜尋框的輸入狀態與類別列的捲動位置
     const active = document.activeElement;
     const keep = active && active.id === 'q' ? { pos: active.selectionStart } : null;
-    let view = $('#view');
+    const filtersX = page ? 0 : $('.filters')?.scrollLeft || 0;
     if (!view) { app.innerHTML = '<main id="view"></main>'; view = $('#view'); }
-    view.innerHTML = html;
-    view.classList.toggle('animate-in', animateIn);
+    view.innerHTML = lastHtml = html;
+    updateSync();
+    view.classList.toggle('animate-in', enter && !animated);
+    view.classList.toggle('play', enter);
+    view.classList.toggle('play-page', enter && page);
+    if (filtersX && $('.filters')) $('.filters').scrollLeft = filtersX;
     const pill = $('.seg .pill', view);
-    if (pill && ui.pillFrom != null) {
-      requestAnimationFrame(() => requestAnimationFrame(() => { pill.style.transform = `translateX(${pill.dataset.to * 100}%)`; }));
+    if (pill && pillFrom != null) {
+      // 膠囊先畫在舊位置，畫面換好後再滑過去
+      const to = pill.style.transform;
+      pill.style.transform = `translateX(${pillFrom * 100}%)`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { pill.style.transform = to; }));
     }
-    ui.pillFrom = null;
-    if (keep) { const q = $('#q'); q.focus(); try { q.setSelectionRange(keep.pos, keep.pos); } catch { /* ignore */ } }
-    if (animateIn) countUp(view);
+    if (keep) { const q = $('#q'); q?.focus(); try { q?.setSelectionRange(keep.pos, keep.pos); } catch { /* ignore */ } }
+    if (scroll != null) scrollTo(0, typeof scroll === 'function' ? scroll() : scroll);
+    if (enter && page) countUp(view);
   };
 
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (dir && document.startViewTransition && !reduce) {
-    document.documentElement.dataset.dir = dir;
-    const vt = document.startViewTransition(swap);
-    vt.finished.finally(() => { delete document.documentElement.dataset.dir; });
-  } else {
+  if (!animated) {
     swap();
-    if (dir && !reduce) { const v = $('#view'); v.classList.remove('fade-enter'); void v.offsetWidth; v.classList.add('fade-enter'); }
+    if (dir && !reduceMotion()) { const v = $('#view'); v.classList.remove('fade-enter'); void v.offsetWidth; v.classList.add('fade-enter'); }
+    return;
   }
+
+  const target = dir.startsWith('tab') ? '.tab-panel' : '#view';
+  const top = () => $(target)?.getBoundingClientRect().top ?? 0;
+  const inView = (el) => { const b = el?.getBoundingClientRect(); return b && b.bottom > 60 && b.top < innerHeight ? el : null; };
+  root.dataset.dir = dir;
+  let to = null;
+  const from = morph && inView($(morph.from));
+  if (from) from.style.viewTransitionName = 'trip';
+  const vt = document.startViewTransition(() => {
+    const oldTop = top();
+    if (from) from.style.viewTransitionName = '';
+    swap();
+    // 新舊畫面捲動位置不同時，讓舊畫面停在原位淡出，而不是先跳一下
+    const newTop = top();
+    root.style.setProperty('--vt-dy', `${oldTop - newTop}px`);
+    root.style.setProperty('--vt-clip', `${Math.max(0, newTop - oldTop - 12)}px`);
+    to = from && inView($(morph.to));
+    if (to) to.style.viewTransitionName = 'trip';
+  });
+  activeVT = vt;
+  vt.ready.catch(() => { /* 使用者很快又切換時會略過動畫，屬正常情況 */ });
+  vt.finished.catch(() => {}).finally(() => {
+    if (to) to.style.viewTransitionName = '';
+    if (activeVT === vt) { activeVT = null; delete root.dataset.dir; }
+  });
 }
 
-function countUp(root) {
-  $$('[data-count]', root).forEach(el => {
+function countUp(scope) {
+  if (reduceMotion()) return;
+  $$('[data-count]', scope).forEach(el => {
     const target = +el.dataset.count;
     if (!target) return;
     const t0 = performance.now(), dur = 700;
     const step = (now) => {
-      const p = Math.min(1, (now - t0) / dur);
+      const p = Math.min(1, Math.max(0, (now - t0) / dur));
       el.textContent = ntd(target * (1 - Math.pow(1 - p, 3)));
-      if (p < 1) requestAnimationFrame(step);
+      if (p < 1 && el.isConnected) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   });
 }
 
+// 自己記住每一頁的捲動位置，返回時回到原處
+history.scrollRestoration = 'manual';
+const pageKey = (r) => `${r.name}/${r.id || ''}`;
 function onNavigate() {
   const next = parseRoute();
   const prev = ui.route;
   const dir = navDir(prev, next);
-  const pageChange = !prev || prev.name !== next.name || prev.id !== next.id;
-  if (pageChange) { ui.filterCat = ''; ui.search = ''; }
+  const page = !prev || pageKey(prev) !== pageKey(next);
+  if (page) { ui.filterCat = ''; ui.search = ''; }
   ui.route = next;
-  // 切換分頁時，膠囊先畫在舊位置，畫面換好後再滑過去
-  ui.pillFrom = dir?.startsWith('tab') ? TABS.indexOf(prev.tab) : null;
-  render(dir, pageChange || dir?.startsWith('tab'));
-  if (pageChange) window.scrollTo(0, 0);
-  else if (dir?.startsWith('tab')) {
-    const seg = $('.seg');
-    if (seg) {
-      const top = seg.getBoundingClientRect().top + scrollY - 70;
-      if (scrollY > top) scrollTo(0, top);
-    }
+  if (!page) {
+    if (!dir) return;
+    render({
+      dir, enter: true, pillFrom: TABS.indexOf(prev.tab),
+      scroll: () => {
+        // 分頁列是黏在頂部的，要先取消黏住才量得到它原本的位置
+        const seg = $('.seg');
+        if (!seg) return 0;
+        const stick = parseFloat(getComputedStyle(seg).top) || 0;
+        seg.style.position = 'static';
+        const natural = seg.offsetTop;
+        seg.style.position = '';
+        return Math.min(scrollY, Math.max(0, natural - stick));
+      },
+    });
+    return;
   }
+  if (prev) ui.scroll[pageKey(prev)] = scrollY;
+  let morph = null;
+  if (dir === 'forward' && next.name === 'trip' && ui.tapped?.id === next.id) morph = { from: ui.tapped.sel, to: '.summary' };
+  if (dir === 'back' && prev.name === 'trip') {
+    const sel = ui.tapped?.id === prev.id ? ui.tapped.sel : `.trip-card[data-id="${CSS.escape(prev.id)}"]`;
+    morph = { from: '.summary', to: sel };
+  }
+  render({ dir, enter: true, page: true, morph, scroll: dir === 'back' ? ui.scroll[pageKey(next)] || 0 : 0 });
 }
 
 /* ==================== 底部面板 ==================== */
-let sheetCleanup = null;
+const sheetRoot = $('#sheet-root');
+const sheetOpen = () => sheetRoot.classList.contains('sheet-root-open');
+let sheetCleanup = null, sheetTimer = 0, sheetClosing = null, sheetReturn = null;
 function openSheet(html, mount) {
-  const root = $('#sheet-root');
-  root.innerHTML = `<div class="backdrop" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
-  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('sheet-root-open')));
-  history.pushState({ sheet: true }, '');
-  sheetCleanup = mount ? mount($('.sheet', root)) : null;
+  clearTimeout(sheetTimer);
+  // 只有鍵盤操作才把焦點還給原按鈕，手機上不會冒出焦點框
+  sheetReturn = document.activeElement?.matches(':focus-visible') ? document.activeElement : null;
+  sheetRoot.innerHTML = `<div class="backdrop" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  const sheet = $('.sheet', sheetRoot);
+  void sheet.offsetHeight;              // 先算好起始位置，動畫才會從底部開始
+  sheetRoot.classList.add('sheet-root-open');
+  $('#app').inert = true;
+  if (!history.state?.sheet) history.pushState({ sheet: true }, '');
+  const block = (ev) => { if (sheet.inert) { ev.preventDefault(); ev.stopImmediatePropagation(); } };
+  sheet.addEventListener('click', block, true);
+  sheet.addEventListener('submit', block, true);
+  enableSheetDrag(sheet, $('.backdrop', sheetRoot));
+  sheetCleanup = mount ? mount(sheet) : null;
 }
 function hideSheet() {
-  const root = $('#sheet-root');
-  if (!root.classList.contains('sheet-root-open')) return;
-  root.classList.remove('sheet-root-open');
+  if (!sheetOpen()) return;
+  const sheet = $('.sheet', sheetRoot), back = $('.backdrop', sheetRoot);
+  sheet.inert = true;
+  [sheet, back].forEach(el => { el.classList.remove('dragging'); el.style.transform = el.style.opacity = ''; });
+  sheetRoot.classList.remove('sheet-root-open');
+  $('#app').inert = false;
+  if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
   sheetCleanup?.(); sheetCleanup = null;
-  setTimeout(() => { if (!root.classList.contains('sheet-root-open')) root.innerHTML = ''; }, 380);
+  clearTimeout(sheetTimer);
+  sheetTimer = setTimeout(() => { sheetRoot.innerHTML = ''; }, 320);
 }
 function closeSheet() {
-  return new Promise(res => {
-    if (history.state?.sheet) {
-      addEventListener('popstate', () => res(), { once: true });
-      history.back();
-    } else { hideSheet(); res(); }
+  if (sheetClosing) return sheetClosing;      // 連點時只處理一次
+  const sheet = $('.sheet', sheetRoot);
+  if (sheet) sheet.inert = true;              // 關閉途中不能再按儲存，避免重複記帳
+  if (!history.state?.sheet) { hideSheet(); return Promise.resolve(); }
+  sheetClosing = new Promise(res => addEventListener('popstate', () => { sheetClosing = null; res(); }, { once: true }));
+  history.back();
+  return sheetClosing;
+}
+addEventListener('popstate', hideSheet);
+addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && sheetOpen() && !$('dialog[open]')) closeSheet(); });
+const sheetHead = (title) => `<h2>${esc(title)}<button type="button" class="icon-btn" data-act="close-sheet" aria-label="關閉">${ICON.close}</button></h2>`;
+
+/** 按住把手或標題往下拖即可關閉；拖不夠遠會彈回 */
+function enableSheetDrag(sheet, back) {
+  let drag = null;
+  sheet.addEventListener('pointerdown', (ev) => {
+    if (!ev.target.closest('.grab, h2') || ev.target.closest('button') || ev.button) return;
+    drag = { y: ev.clientY, dy: 0, lastY: ev.clientY, lastT: ev.timeStamp, v: 0, h: sheet.offsetHeight };
+    sheet.setPointerCapture(ev.pointerId);
+  });
+  sheet.addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const dt = ev.timeStamp - drag.lastT;
+    if (dt > 0) drag.v = (ev.clientY - drag.lastY) / dt;
+    drag.lastY = ev.clientY; drag.lastT = ev.timeStamp;
+    drag.dy = Math.max(0, ev.clientY - drag.y);
+    sheet.classList.add('dragging'); back.classList.add('dragging');
+    sheet.style.transform = `translateY(${drag.dy}px)`;
+    back.style.opacity = String(1 - Math.min(1, drag.dy / drag.h) * .9);
+  });
+  const end = (ev) => {
+    if (!drag) return;
+    const { dy, v, h } = drag;
+    const idle = ev.timeStamp - drag.lastT > 80;    // 停住再放開不算甩動
+    drag = null;
+    if (ev.type === 'pointerup' && (dy > h * .35 || (dy > 24 && v > .5 && !idle))) { closeSheet(); return; }
+    [sheet, back].forEach(el => { el.classList.remove('dragging'); el.style.transform = el.style.opacity = ''; });
+  };
+  sheet.addEventListener('pointerup', end);
+  sheet.addEventListener('pointercancel', end);
+}
+
+/** 表單裡的區塊展開 / 收合 */
+const isShut = (el) => el.classList.contains('hidden') || 'closing' in el.dataset;
+function reveal(el, show) {
+  el.getAnimations().forEach(a => a.cancel());
+  delete el.dataset.closing;
+  if (show === !el.classList.contains('hidden')) return;
+  if (reduceMotion()) { el.classList.toggle('hidden', !show); return; }
+  el.classList.remove('hidden');
+  const gap = parseFloat(getComputedStyle(el.parentElement).rowGap) || 0;
+  const shut = { height: '0px', marginTop: `${-gap}px`, opacity: 0, overflow: 'clip' };
+  const open = { height: `${el.offsetHeight}px`, marginTop: getComputedStyle(el).marginTop, opacity: 1, overflow: 'clip' };
+  const a = el.animate(show ? [shut, open] : [open, shut], { duration: show ? 300 : 200, easing: 'cubic-bezier(.32, .72, 0, 1)' });
+  if (!show) { el.dataset.closing = ''; a.onfinish = () => { el.classList.add('hidden'); delete el.dataset.closing; }; }
+}
+
+/* ==================== 對話框 ==================== */
+/** 取代 confirm / prompt。一般：回傳 true / false；有 input：回傳文字或 null */
+function ask({ title, message = '', ok = '確定', danger = false, input = null }) {
+  return new Promise((res) => {
+    const d = document.createElement('dialog');
+    d.className = 'alert';
+    d.setAttribute('aria-label', title);
+    d.innerHTML = `<form><h3>${esc(title)}</h3>${message ? `<p>${esc(message)}</p>` : ''}
+      ${input ? `<input class="input" placeholder="${esc(input)}" autocomplete="off" maxlength="20" enterkeyhint="done">` : ''}
+      <div class="alert-btns"><button type="button" class="btn" ${input ? '' : 'autofocus'}>取消</button><button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
+    let done = false;
+    const finish = (yes) => {
+      if (done) return;
+      done = true;
+      const val = input ? (yes && $('input', d).value.trim()) || null : yes;
+      const remove = () => { d.close(); d.remove(); res(val); };
+      if (reduceMotion() || !d.open) { remove(); return; }
+      d.classList.add('out');
+      setTimeout(remove, 150);
+    };
+    $('form', d).addEventListener('submit', (ev) => { ev.preventDefault(); finish(true); });
+    $('button[type="button"]', d).addEventListener('click', () => finish(false));
+    d.addEventListener('click', (ev) => { if (ev.target === d) finish(false); });
+    d.addEventListener('cancel', (ev) => { ev.preventDefault(); finish(false); });
+    d.addEventListener('close', () => finish(false));
+    document.body.appendChild(d);
+    d.showModal();
   });
 }
-addEventListener('popstate', () => { if ($('#sheet-root').classList.contains('sheet-root-open')) hideSheet(); });
-const sheetHead = (title) => `<h2>${esc(title)}<button type="button" class="icon-btn" data-act="close-sheet" aria-label="關閉">${ICON.close}</button></h2>`;
 
 /* ---------- 記一筆 ---------- */
 function evalAmount(str) {
@@ -686,7 +850,7 @@ function openExpense(tripId, id) {
         const r = await fetchRate(st.currency, st.date);
         if (my !== reqId) return;
         if (r) { st.rate = r.rate; st.rateSource = r.source; }
-        else { st.rate = 0; st.rateSource = '缺匯率'; $('#rate-edit', f).classList.remove('hidden'); }
+        else { st.rate = 0; st.rateSource = '缺匯率'; reveal($('#rate-edit', f), true); }
       }
       rateEl.value = st.rate || '';
       updateConv();
@@ -712,7 +876,7 @@ function openExpense(tripId, id) {
     amtEl.addEventListener('input', () => { updateConv(); if (st.custom) renderCustom(); });
     curEl.addEventListener('change', () => { st.currency = curEl.value; st.rateLocked = false; loadRate(); });
     dateEl.addEventListener('change', () => { st.date = dateEl.value; if (!st.rateLocked && st.currency !== 'TWD') loadRate(); });
-    $('#rate-btn', f).addEventListener('click', () => { $('#rate-edit', f).classList.toggle('hidden'); rateEl.value = st.rate || ''; });
+    $('#rate-btn', f).addEventListener('click', () => { const box = $('#rate-edit', f); rateEl.value = st.rate || ''; reveal(box, isShut(box)); });
     rateEl.addEventListener('input', () => { st.rate = parseFloat(rateEl.value) || 0; st.rateSource = '手動'; st.rateLocked = true; updateConv(); });
     $('#rate-market', f).addEventListener('click', () => { st.rateLocked = true; loadRate('market'); });
     $('#rate-avg', f).addEventListener('click', () => { st.rateLocked = true; loadRate('avg'); });
@@ -721,13 +885,17 @@ function openExpense(tripId, id) {
       st.category = b.dataset.v;
       $$('#cats .chip', f).forEach(c => c.classList.toggle('on', c === b));
     });
-    $('#pay', f).addEventListener('change', (ev) => {
+    $('#pay', f).addEventListener('change', async (ev) => {
       if (ev.target.value === '__new') {
-        const v = (prompt('付款方式名稱（例如：Suica、樂天卡）') || '').trim();
-        if (v) { const o = new Option(v, v, true, true); ev.target.add(o, ev.target.options.length - 1); }
-        else ev.target.value = st.payMethod;
+        const pay = ev.target;
+        const v = await ask({ title: '新增付款方式', input: '例如：Suica、樂天卡', ok: '新增' });
+        if (v && [...pay.options].some(o => o.value === v)) pay.value = v;
+        else if (v) pay.add(new Option(v, v, true, true), pay.options.length - 1);
+        else pay.value = st.payMethod;
+        st.payMethod = pay.value;
+        return;
       }
-      st.payMethod = ev.target.value === '__new' ? '' : ev.target.value;
+      st.payMethod = ev.target.value;
     });
     if (hasPeople) {
       $('#payer', f).addEventListener('click', (ev) => {
@@ -735,7 +903,7 @@ function openExpense(tripId, id) {
         st.payer = b.dataset.v === ME ? '' : b.dataset.v;
         $$('#payer .chip', f).forEach(c => c.classList.toggle('on', c === b));
       });
-      $('#split', f).addEventListener('change', (ev) => { st.split = ev.target.checked; $('#parts', f).classList.toggle('hidden', !st.split); });
+      $('#split', f).addEventListener('change', (ev) => { st.split = ev.target.checked; reveal($('#parts', f), st.split); });
       $('#who', f).addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-v]'); if (!b) return;
         const n = b.dataset.v;
@@ -743,7 +911,7 @@ function openExpense(tripId, id) {
         $$('#who .chip', f).forEach(c => c.classList.toggle('on', selected.has(c.dataset.v)));
         if (st.custom) renderCustom();
       });
-      $('#custom', f).addEventListener('change', (ev) => { st.custom = ev.target.checked; $('#custom-box', f).classList.toggle('hidden', !st.custom); if (st.custom) renderCustom(); });
+      $('#custom', f).addEventListener('change', (ev) => { st.custom = ev.target.checked; if (st.custom) renderCustom(); reveal($('#custom-box', f), st.custom); });
       if (st.custom) renderCustom();
     }
 
@@ -758,7 +926,7 @@ function openExpense(tripId, id) {
       ev.preventDefault();
       const amount = evalAmount(amtEl.value);
       if (!(amount > 0)) { toast('請輸入金額'); amtEl.focus(); return; }
-      if (st.currency !== 'TWD' && !(st.rate > 0)) { toast('還沒有匯率，請稍候或手動輸入'); $('#rate-edit', f).classList.remove('hidden'); return; }
+      if (st.currency !== 'TWD' && !(st.rate > 0)) { toast('還沒有匯率，請稍候或手動輸入'); reveal($('#rate-edit', f), true); return; }
       let note = $('#note', f).value.trim();
       let split = st.split;
       if (/\(分\)|（分）/.test(note)) { split = true; note = note.replace(/\(分\)|（分）/g, '').trim(); }
@@ -767,7 +935,7 @@ function openExpense(tripId, id) {
         const names = ppl.filter(p => selected.has(p));
         if (st.custom) {
           const total = sum(names, n => +customAmt[n] || 0);
-          if (Math.abs(total - amount) > 0.01 && !confirm(`自訂金額合計 ${fmtCur(total, st.currency)} 和總額不同，仍要儲存嗎？`)) return;
+          if (Math.abs(total - amount) > 0.01 && !await ask({ title: '金額不相等', message: `自訂金額合計 ${fmtCur(total, st.currency)}，總額是 ${fmtCur(amount, st.currency)}。仍要儲存嗎？`, ok: '仍要儲存' })) return;
           participants = names.map(n => `${n}:${+customAmt[n] || 0}`);
         } else if (names.length !== people(trip).length || names.some(n => !people(trip).includes(n))) {
           participants = names;
@@ -846,7 +1014,7 @@ function openTrip(id) {
     $('#csv', f)?.addEventListener('click', () => exportCsv(S.all('expenses').filter(e => e.tripId === t.id), t.name));
     $('#del', f)?.addEventListener('click', async () => {
       const n = tripExpenses(t.id).length;
-      if (!confirm(`確定刪除「${t.name}」？\n裡面的 ${n} 筆支出和換匯紀錄會一起刪除，無法復原。`)) return;
+      if (!await ask({ title: `刪除「${t.name}」？`, message: `裡面的 ${n} 筆支出和換匯紀錄會一起刪除，無法復原。`, ok: '刪除', danger: true })) return;
       S.bulk([
         { type: 'del', c: 'trips', id: t.id },
         ...tripExpenses(t.id).map(e => ({ type: 'del', c: 'expenses', id: e.id })),
@@ -948,7 +1116,7 @@ function openCategory(name) {
     $('#cpick', f).addEventListener('input', (ev) => pick(ev.target.value));
     $('#del', f)?.addEventListener('click', async () => {
       if (cats.length <= 1) { toast('至少要留一個類別'); return; }
-      if (used.length && !confirm(`有 ${used.length} 筆支出使用「${c.name}」，刪除後會改成「其他」。確定嗎？`)) return;
+      if (used.length && !await ask({ title: `刪除「${c.name}」？`, message: `有 ${used.length} 筆支出使用這個類別，刪除後會改成「其他」。`, ok: '刪除', danger: true })) return;
       ensureCats();
       const ops = [{ type: 'del', c: 'categories', id: c.id }];
       if (used.length) {
@@ -1091,7 +1259,7 @@ async function importCsv() {
 /* ==================== 事件 ==================== */
 const actions = {
   'signin': async () => { try { await S.signIn(); } catch (e) { toast('登入失敗：' + (e.code || e.message)); } },
-  'signout': () => { if (confirm('確定登出？')) S.signOut(); },
+  'signout': async () => { if (await ask({ title: '要登出嗎？', message: S.status.pending ? '還有資料沒上傳完，建議等右上角顯示「已同步」再登出。' : '資料會保留在雲端，下次登入就看得到。', ok: '登出', danger: S.status.pending })) S.signOut(); },
   'open-trip': (el) => go('#/trip/' + encodeURIComponent(el.dataset.id)),
   'new-trip': () => openTrip(),
   'edit-trip': (el) => openTrip(el.dataset.id),
@@ -1099,19 +1267,22 @@ const actions = {
   'edit-exp': (el) => { const e = S.get('expenses', el.dataset.id); if (e) openExpense(e.tripId, e.id); },
   'new-exchange': (el) => openExchange(el.dataset.trip),
   'edit-exchange': (el) => { const x = S.get('exchanges', el.dataset.id); if (x) openExchange(x.tripId, x.id); },
-  'filter': (el) => { ui.filterCat = el.dataset.cat; render(null, false); },
+  'filter': (el) => { ui.filterCat = el.dataset.cat; render(); },
   'close-sheet': () => closeSheet(),
   'new-cat': () => openCategory(),
   'edit-cat': (el) => openCategory(el.dataset.name),
   'cat-move': (el) => moveCategory(el.dataset.name, +el.dataset.dir),
-  'theme': (el) => { prefs.set('theme', el.dataset.v); applyTheme(); render(null, false); },
-  'style': (el) => { prefs.set('style', el.dataset.v); applyTheme(); render(null, false); },
+  'theme': (el) => { prefs.set('theme', el.dataset.v); render({ dir: 'fade', before: applyTheme }); },
+  'style': (el) => { prefs.set('style', el.dataset.v); render({ dir: 'fade', before: applyTheme }); },
   'import-json': importJson,
   'import-csv': importCsv,
   'export-json': exportJson,
   'export-csv': () => exportCsv(S.all('expenses')),
 };
 document.addEventListener('click', (ev) => {
+  // 記住點的是哪張卡片，換頁時讓它變形成摘要卡
+  const card = ev.target.closest('.trip-card, .hero');
+  if (card) ui.tapped = { id: card.dataset.id, sel: card.matches('.hero') ? '.hero' : `.trip-card[data-id="${CSS.escape(card.dataset.id)}"]` };
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.act];
@@ -1121,11 +1292,11 @@ let searchTimer;
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'q') {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { ui.search = ev.target.value; render(null, false); }, 160);
+    searchTimer = setTimeout(() => { ui.search = ev.target.value; render(); }, 160);
   }
 });
 addEventListener('hashchange', () => {
-  if ($('#sheet-root').classList.contains('sheet-root-open')) hideSheet();
+  hideSheet();
   onNavigate();
 });
 
