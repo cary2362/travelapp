@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.3.0';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -37,7 +37,9 @@ function fmtCur(n, cur) {
 const md = (d) => d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : '';
 const wd = (d) => '日一二三四五六'[new Date(d + 'T00:00:00').getDay()];
 const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
-const gradient = (name) => { const [a, b] = GRADIENTS[hash(name) % GRADIENTS.length]; return `linear-gradient(135deg, ${a}, ${b})`; };
+const tripColors = (name) => GRADIENTS[hash(name) % GRADIENTS.length];
+const gradient = (name) => `linear-gradient(135deg, ${tripColors(name).join(', ')})`;
+const thumbChar = (name) => [...name.replace(/^[\d\s./-]+/, '')][0] || '旅';   // 「2026 名古屋」取「名」
 const avatarColor = (n) => n === ME ? 'var(--me, #1E2128)' : AVATAR_COLORS[hash(n) % AVATAR_COLORS.length];
 const avatar = (n) => `<span class="avatar" style="background:${avatarColor(n)}">${esc(n.slice(0, 1))}</span>`;
 const prefs = {
@@ -57,6 +59,27 @@ const ICON = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>',
   google: '<svg viewBox="0 0 48 48" width="22" height="22"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>',
 };
+
+const lineIcon = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const TAB_ICON = {
+  list: lineIcon('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'),
+  stats: lineIcon('<path d="M5 20v-9M12 20V4M19 20v-6"/>'),
+  split: lineIcon('<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2.200.8 3.500 2.800 3.500 5.500"/>'),
+  cash: lineIcon('<path d="M4 9h15l-3.500-4M20 15H5l3.500 4"/>'),
+};
+// 依類別名稱挑圖示（由上往下比對）；自訂類別對不到時顯示第一個字
+const CAT_ICON = [
+  [/餐|食|吃|飲|咖啡/, '<path d="M7 3v7a2.500 2.500 0 0 0 5 0V3M9.500 3v18M17 21v-7h-2.500c0-6 1-9.500 2.500-11z"/>'],
+  [/交通|車|機票|地鐵|捷運/, '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M12 3v8M8.500 14h.01M15.500 14h.01M8 17l-2 4M16 17l2 4"/>'],
+  [/住宿|飯店|旅館|民宿/, '<path d="M3 19V6M3 16h18v3M21 16v-3a3 3 0 0 0-3-3h-7v6"/><circle cx="7" cy="11.500" r="1.800"/>'],
+  [/購物|衣|服飾/, '<path d="M5 8h14l1 13H4zM8.500 10.500V7a3.500 3.500 0 0 1 7 0v3.500"/>'],
+  [/門票|景點|票/, '<path d="M3 8a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a2 2 0 0 0 0 4v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a2 2 0 0 0 0-4zM14 7v2M14 11v2M14 15v2"/>'],
+  [/藥|妝/, '<rect x="3" y="8.500" width="18" height="7" rx="3.500" transform="rotate(-45 12 12)"/><path d="M9.500 9.500l5 5"/>'],
+  [/伴手|禮/, '<path d="M4 12h16v9H4zM3 8h18v4H3zM12 8v13M12 8S10.500 3 8 3.500 8 8 12 8zM12 8s1.500-5 4-4.500S16 8 12 8z"/>'],
+  [/^其他$/, '<circle cx="6" cy="12" r="1.300"/><circle cx="12" cy="12" r="1.300"/><circle cx="18" cy="12" r="1.300"/>'],
+].map(([re, d]) => [re, lineIcon(d)]);
+const catGlyph = (name) => CAT_ICON.find(([re]) => re.test(name))?.[1] || esc([...name][0] || '?');
+const catIco = (name, color = catColor(name)) => `<span class="cat-ico" style="--c:${color}">${catGlyph(name)}</span>`;
 
 /* ==================== 資料查詢 ==================== */
 const categories = () => {
@@ -83,6 +106,7 @@ function dayLabel(trip, date) {
   return trip.start ? `Day ${dayDiff(trip.start, date) + 1}` : '';
 }
 const tripDays = (t) => (t.start && t.end ? dayDiff(t.start, t.end) + 1 : 0);
+const budgetLeft = (trip, total) => `${total > trip.budget ? '超支' : '預算剩'} <b class="num">${ntd(Math.abs(trip.budget - total))}</b>`;
 
 /* ==================== 主題 ==================== */
 function applyTheme() {
@@ -129,11 +153,15 @@ function navDir(prev, next) {
 }
 
 /* ==================== 畫面組合 ==================== */
-const ui = { filterCat: '', search: '', route: null, scroll: {}, tapped: null, seen: false };
+// day：統計頁點選的日期（'other' = 旅行日期以外）；unit：統計頁顯示的幣別
+const ui = { filterCat: '', search: '', searchOpen: false, day: null, unit: 'TWD', route: null, scroll: {}, tapped: null, seen: false };
 let authed = false;
 
 // 內容由 updateSync() 填入，狀態改變時不必重畫整頁
 const syncPill = () => '<span class="sync" data-sync><i></i><span></span></span>';
+
+// 往下滑時只剩「＋」（由 <html data-fab="mini"> 控制，重畫畫面時狀態不會跑掉）
+const fabHtml = (act, label, trip = '') => `<button class="fab" data-act="${act}" ${trip ? `data-trip="${esc(trip)}"` : ''} aria-label="${label}">${ICON.plus}<span>${label}</span></button>`;
 
 function viewLogin() {
   return `<div class="login">
@@ -162,15 +190,17 @@ function viewHome() {
     hero = `<a class="hero rise" style="--i:0;--g:${gradient(active.name)};display:block;text-decoration:none" href="#/trip/${encodeURIComponent(active.id)}" data-id="${esc(active.id)}">
       <span class="tag">${tag}</span>
       <h2>${esc(active.name)}</h2>
-      <div class="sub">${md(active.start)} – ${md(active.end)} · ${tripDays(active)} 天${active.members?.length ? ` · ${active.members.length + 1} 人` : ''}</div>
+      <div class="sub">${md(active.start)} – ${md(active.end)} · ${tripDays(active)} 天${active.members?.length ? ` · ${active.members.length + 1} 人` : ''} · ${t.count} 筆</div>
       <div class="big num" data-count="${Math.round(t.total)}">${ntd(t.total)}</div>
-      <div class="stats"><span>${t.count} 筆</span>${active.members?.length ? `<span>我的負擔 ${ntd(t.mine)}</span>` : ''}</div>
+      ${active.budget > 0 ? `<div class="hbar"><i style="width:${Math.min(100, (t.total / active.budget) * 100)}%"></i></div>` : ''}
+      <div class="stats">${inTrip ? `<span>今天 <b class="num">${ntd(sum(t.list.filter(e => e.date === today), e => e.twd))}</b></span>` : ''}${active.members?.length ? `<span>我的負擔 <b class="num">${ntd(t.mine)}</b></span>` : ''}${active.budget > 0 ? `<span>${budgetLeft(active, t.total)}</span>` : ''}</div>
     </a>`;
   }
-  const list = trips.map((trip, i) => {
+  const rest = trips.filter(t => t !== active);      // 主卡已經有的就不再列一次
+  const list = rest.map((trip, i) => {
     const t = tripTotals(trip);
     return `<button class="trip-card rise" style="--i:${i + 1}" data-act="open-trip" data-id="${esc(trip.id)}">
-      <span class="trip-thumb" style="--g:${gradient(trip.name)}">${esc([...trip.name.replace(/^\d+/, '')][0] || '旅')}</span>
+      <span class="trip-thumb" style="--g:${gradient(trip.name)}">${esc(thumbChar(trip.name))}</span>
       <span class="meta">
         <span class="name" style="display:block">${esc(trip.name)}</span>
         <span class="dates" style="display:block">${trip.start ? `${trip.start.replace(/-/g, '/')} · ${tripDays(trip)} 天` : ''} ${trip.members?.length ? `<span class="avatars" style="vertical-align:middle;margin-left:4px">${people(trip).map(avatar).join('')}</span>` : ''}</span>
@@ -186,10 +216,11 @@ function viewHome() {
     <a class="icon-btn" href="#/settings" aria-label="設定">${ICON.gear}</a>
   </header>
   ${hero}
-  ${trips.length ? `<div class="section-title"><span>所有旅程</span><span>${trips.length} 趟</span></div><div class="trip-list">${list}</div>` : `
+  ${rest.length ? `<div class="section-title"><span>${active ? '其他旅程' : '所有旅程'}</span><span>${rest.length} 趟</span></div><div class="trip-list">${list}</div>` : ''}
+  ${trips.length ? '' : `
     <div class="empty rise"><div class="em">🧳</div><h3>還沒有旅程</h3><p>新增第一趟旅程，或到「設定」匯入舊版資料</p>
     <a class="btn sm" href="#/settings" style="margin-top:12px;text-decoration:none">前往匯入</a></div>`}
-  <button class="fab" data-act="new-trip">${ICON.plus}新增旅程</button>`;
+  ${fabHtml('new-trip', '新增旅程')}`;
 }
 
 function viewTrip(r) {
@@ -199,18 +230,9 @@ function viewTrip(r) {
       <div class="empty"><div class="em">🔍</div><h3>${S.status.ready ? '這趟旅程不存在或已刪除' : '載入中…'}</h3></div>`;
   }
   const t = tripTotals(trip);
-  const days = tripDays(trip);
-  const budgetHtml = trip.budget > 0 ? (() => {
-    const pct = Math.min(100, (t.total / trip.budget) * 100);
-    const over = t.total > trip.budget;
-    return `<div class="budget"><div class="bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
-      <div class="cap"><span>預算 ${ntd(trip.budget)}</span><span class="${over ? 'neg' : ''}">${over ? '超支 ' + ntd(t.total - trip.budget) : '剩 ' + ntd(trip.budget - t.total)}</span></div></div>`;
-  })() : '';
-  const tabIdx = TABS.indexOf(r.tab);
+  const pct = trip.budget > 0 ? Math.round((t.total / trip.budget) * 100) : 0;
+  const ring = trip.budget > 0 ? `<div class="ring ${pct > 100 ? 'over' : ''}" role="img" aria-label="已用預算 ${pct}%"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27"/>${pct > 0 ? `<circle class="v" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="${Math.min(100, pct)} 100"/>` : ''}</svg><b class="num">${pct}%</b></div>` : '';
   const panel = { list: panelList, stats: panelStats, split: panelSplit, cash: panelCash }[r.tab](trip, t);
-  const fab = r.tab === 'cash'
-    ? `<button class="fab" data-act="new-exchange" data-trip="${esc(trip.id)}">${ICON.plus}新增換匯</button>`
-    : `<button class="fab" data-act="new-exp" data-trip="${esc(trip.id)}">${ICON.plus}記一筆</button>`;
   return `
   <header class="appbar">
     <a class="icon-btn" href="#/" aria-label="返回">${ICON.back}</a>
@@ -218,22 +240,20 @@ function viewTrip(r) {
     ${syncPill()}
     <button class="icon-btn" data-act="edit-trip" data-id="${esc(trip.id)}" aria-label="編輯旅程">${ICON.edit}</button>
   </header>
-  <section class="card summary rise" style="--i:0">
-    <div class="label">總支出</div>
-    <div class="total num" data-count="${Math.round(t.total)}">${ntd(t.total)}</div>
-    <div class="row">
-      <span><b class="num">${t.count}</b> 筆</span>
-      ${days ? `<span>日均 <b class="num">${ntd(t.total / days)}</b></span>` : ''}
-      ${trip.members?.length ? `<span>我的負擔 <b class="num">${ntd(t.mine)}</b></span>` : ''}
+  <section class="summary rise" style="--i:0;--g:${gradient(trip.name)}">
+    <div class="grow">
+      <div class="label">總支出</div>
+      <div class="total num" style="--len:${ntd(t.total).length}" data-count="${Math.round(t.total)}">${ntd(t.total)}</div>
+      <div class="row"><span>${trip.members?.length ? `我的負擔 <b class="num">${ntd(t.mine)}</b>` : `<b class="num">${t.count}</b> 筆`}</span>${trip.budget > 0 ? `<span>${budgetLeft(trip, t.total)}</span>` : ''}</div>
     </div>
-    ${budgetHtml}
+    ${ring}
   </section>
-  <nav class="seg">
-    <span class="pill" style="transform:translateX(${tabIdx * 100}%)"></span>
-    ${TABS.map(k => `<a href="#/trip/${encodeURIComponent(trip.id)}/${k}" class="${k === r.tab ? 'on' : ''}">${TAB_LABEL[k]}</a>`).join('')}
-  </nav>
   <div class="tab-panel">${panel}</div>
-  ${fab}`;
+  <nav class="dock" aria-label="旅程分頁">
+    <span class="pill" style="transform:translateX(${TABS.indexOf(r.tab) * 100}%)"></span>
+    ${TABS.map(k => `<a href="#/trip/${encodeURIComponent(trip.id)}/${k}" ${k === r.tab ? 'class="on" aria-current="page"' : ''}>${TAB_ICON[k]}<span>${TAB_LABEL[k]}</span></a>`).join('')}
+  </nav>
+  ${r.tab === 'cash' ? fabHtml('new-exchange', '新增換匯', trip.id) : fabHtml('new-exp', '記一筆', trip.id)}`;
 }
 
 /* ---------- 明細 ---------- */
@@ -257,8 +277,9 @@ function panelList(trip, t) {
     </div>`).join('');
   const filtered = ui.filterCat || q;
   return `
-    <label class="search">${ICON.search}<input id="q" type="search" placeholder="搜尋備註、類別、金額" value="${esc(ui.search)}" autocomplete="off"></label>
+    ${ui.searchOpen ? `<label class="search">${ICON.search}<input id="q" type="search" placeholder="搜尋備註、類別、金額" value="${esc(ui.search)}" autocomplete="off"></label>` : ''}
     <div class="filters">
+      <button class="chip ico ${ui.searchOpen ? 'on' : ''}" data-act="toggle-search" aria-label="搜尋" aria-expanded="${ui.searchOpen}">${ICON.search}</button>
       <button class="chip ${!ui.filterCat ? 'on' : ''}" data-act="filter" data-cat="">全部</button>
       ${cats.map(c => `<button class="chip ${ui.filterCat === c.name ? 'on' : ''}" style="--c:${c.color}" data-act="filter" data-cat="${esc(c.name)}"><i></i>${esc(c.name)}</button>`).join('')}
     </div>
@@ -273,7 +294,7 @@ function itemHtml(e) {
   if (e.payer) tags.push(`<span class="badge payer">${esc(e.payer)}付</span>`);
   if (e.split) tags.push(`<span class="badge split">分攤</span>`);
   return `<button class="item" data-act="edit-exp" data-id="${esc(e.id)}">
-    <span class="cat-ico" style="--c:${catColor(e.category)}">${esc([...e.category][0] || '?')}</span>
+    ${catIco(e.category)}
     <span class="mid"><span class="title" style="display:block">${esc(e.note || e.category)}</span><span class="sub">${tags.join('')}</span></span>
     <span class="right num">${e.currency === 'TWD'
       ? `<span class="a" style="display:block">${ntd(e.twd)}</span>`
@@ -282,76 +303,73 @@ function itemHtml(e) {
 }
 
 /* ---------- 統計 ---------- */
+/** 每日圖要畫哪些天：整趟旅程；沒填日期或區間太長時，只畫有花費的日子 */
+function chartDays(trip, dates) {
+  const n = tripDays(trip);
+  if (n < 1 || n > 60) return [...new Set(dates)].sort();
+  const [y, m, d] = trip.start.split('-').map(Number);
+  return Array.from({ length: n }, (_, i) => new Date(Date.UTC(y, m - 1, d + i)).toISOString().slice(0, 10));
+}
+const shortNum = (v) => (v >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(Math.round(v)));
+
 function panelStats(trip, t) {
   if (!t.count) return `<div class="empty rise"><div class="em">📊</div><h3>還沒有資料可以統計</h3></div>`;
-  const total = t.total || 1;
-  const byCat = {};
-  t.list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + (e.twd || 0); });
-  const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-
-  // 甜甜圈圖
-  const R = 60, C = 2 * Math.PI * R;
-  let off = 0;
-  const arcs = catRows.map(([name, v], k) => {
-    const len = (v / total) * C;
-    const s = `<circle class="seg-arc" cx="75" cy="75" r="${R}" stroke="${catColor(name)}" stroke-dasharray="${Math.max(len - 1.5, 0.01)} ${C}" stroke-dashoffset="${-off}" style="animation-delay:${k * 60}ms"/>`;
-    off += len;
-    return s;
-  }).join('');
-  const legend = catRows.slice(0, 8).map(([name, v]) => `<div><i style="background:${catColor(name)}"></i><span>${esc(name)}</span><b class="num">${Math.round((v / total) * 100)}%</b></div>`).join('');
-
-  // 每日
-  const byDay = {};
-  t.list.forEach(e => {
-    const key = trip.start && e.date < trip.start ? '行前' : e.date;
-    byDay[key] = (byDay[key] || 0) + (e.twd || 0);
-  });
-  const dayKeys = Object.keys(byDay).sort((a, b) => (a === '行前' ? -1 : b === '行前' ? 1 : a.localeCompare(b)));
-  const maxDay = Math.max(...Object.values(byDay));
-  const bars = dayKeys.map((k, i) => `<div class="b" title="${esc(k)} ${ntd(byDay[k])}">
-      <span class="num" style="font-size:10px">${byDay[k] >= 1000 ? (byDay[k] / 1000).toFixed(1) + 'k' : Math.round(byDay[k])}</span>
-      <i class="${byDay[k] === maxDay ? 'peak' : ''}" style="height:${Math.max(3, (byDay[k] / maxDay) * 100)}%;animation-delay:${i * 40}ms"></i>
-      <span>${k === '行前' ? '行前' : md(k)}</span></div>`).join('');
-
-  // 付款方式 / 幣別
-  const rank = (obj) => {
-    const rows = Object.entries(obj).sort((a, b) => b[1] - a[1]);
-    const mx = rows[0]?.[1] || 1;
-    return rows.map(([k, v], i) => `<div><div class="r-top"><span>${esc(k)}</span><b class="num">${ntd(v)}</b></div>
-      <div class="r-bar"><i style="width:${(v / mx) * 100}%;background:${AVATAR_COLORS[i % AVATAR_COLORS.length]};animation-delay:${i * 60}ms"></i></div></div>`).join('');
+  // 顯示單位：全部換算台幣，或只看某個外幣的消費
+  const foreign = [...new Set(t.list.map(e => e.currency))].filter(c => c !== 'TWD');
+  const unit = foreign.includes(ui.unit) ? ui.unit : 'TWD';
+  const twd = unit === 'TWD';
+  const list = twd ? t.list : t.list.filter(e => e.currency === unit);
+  const val = (e) => (twd ? e.twd : e.amount) || 0;
+  const fmt = (v) => (twd ? ntd(v) : fmtCur(v, unit));
+  const total = sum(list, val);
+  const groupBy = (key) => {
+    const m = new Map();
+    list.forEach(e => { const g = m.get(key(e)) || { v: 0, n: 0 }; g.v += val(e); g.n++; m.set(key(e), g); });
+    return [...m].map(([name, g]) => ({ name, ...g, pct: total ? (g.v / total) * 100 : 0 })).sort((a, b) => b.v - a.v);
   };
-  const byPay = {};
-  t.list.forEach(e => { const k = e.payMethod || '未填'; byPay[k] = (byPay[k] || 0) + (e.twd || 0); });
-  const byCur = {};
-  t.list.filter(e => e.currency !== 'TWD').forEach(e => { byCur[e.currency] = (byCur[e.currency] || 0) + (e.amount || 0); });
-  const top = [...t.list].sort((a, b) => (b.twd || 0) - (a.twd || 0)).slice(0, 5);
-  const days = tripDays(trip) || dayKeys.length;
-  const inTrip = t.list.filter(e => !trip.start || (e.date >= trip.start && e.date <= trip.end));
+  const cats = groupBy(e => e.category), pays = groupBy(e => e.payMethod || '未填');
+
+  // 每日：只畫旅途中的日子；機票、訂金這類日期以外的花費另外一列，才不會把其他天壓扁
+  const dated = !!(trip.start && trip.end);
+  const inTrip = dated ? list.filter(e => e.date >= trip.start && e.date <= trip.end) : list;
+  const others = dated ? list.filter(e => e.date < trip.start || e.date > trip.end) : [];
+  const othersSum = sum(others, val);
+  const othersName = others.every(e => e.date < trip.start) ? '出發前' : others.every(e => e.date > trip.end) ? '回國後' : '出發前和回國後';
+  const days = chartDays(trip, inTrip.map(e => e.date));
+  const perDay = days.map(d => sum(inTrip.filter(e => e.date === d), val));
+  const max = Math.max(...perDay, 0) || 1;
+  // 日均只除以已經過的天數（預先記了之後的花費時，算到那一天）
+  const upTo = inTrip.reduce((m, e) => (e.date > m ? e.date : m), todayStr());
+  const avg = sum(inTrip, val) / (days.filter(d => d <= upTo).length || 1);
+  const sel = ui.day === 'other' ? (othersSum ? 'other' : null) : days.includes(ui.day) ? ui.day : null;
+  const bars = days.map((d, i) => `<button class="db ${sel === d ? 'on' : ''}" data-act="pick-day" data-day="${d}" aria-expanded="${sel === d}" aria-label="${md(d)} ${fmt(perDay[i])}">
+      <em class="num">${perDay[i] && (perDay[i] === max || sel === d) ? shortNum(perDay[i]) : ''}</em>
+      <span class="col"><i style="height:${perDay[i] ? Math.max(4, (perDay[i] / max) * 100) : 0}%;animation-delay:${Math.min(i, 14) * 40}ms"></i></span>
+      <small>${md(d)}</small></button>`).join('');
+  const picked = sel && (sel === 'other' ? others : inTrip.filter(e => e.date === sel)).sort((a, b) => val(b) - val(a));
+  const detail = picked ? `<div class="day-detail">
+      <div class="day-head"><span><b>${sel === 'other' ? othersName : dayLabel(trip, sel)}</b>${sel === 'other' ? '' : `${md(sel)}（${wd(sel)}）`}</span><span class="num">${fmt(sum(picked, val))}</span></div>
+      ${picked.map(itemHtml).join('') || '<div class="hint">這天沒有支出</div>'}</div>` : '<div class="hint">點上面的長條，可以看那天買了什麼</div>';
+  const unitBtn = (c, label) => `<button class="${c === unit ? 'on' : ''}" data-act="unit" data-v="${esc(c)}" aria-pressed="${c === unit}">${label}</button>`;
 
   return `
-    <div class="kpis rise" style="--i:1">
-      <div class="kpi"><small>旅途中日均</small><b class="num">${ntd(sum(inTrip, e => e.twd) / (days || 1))}</b></div>
-      <div class="kpi"><small>最高單日</small><b class="num">${ntd(maxDay)}</b></div>
-      <div class="kpi"><small>平均每筆</small><b class="num">${ntd(t.total / t.count)}</b></div>
+    ${foreign.length ? `<div class="unit rise" style="--i:1">${unitBtn('TWD', foreign.length > 1 ? '全部台幣' : '全部（換算台幣）')}${foreign.map(c => unitBtn(c, foreign.length > 1 ? esc(c) : `只看 ${esc(c)} 消費`)).join('')}</div>` : ''}
+    <div class="section-title"><span>每日支出</span><span>日均 <span class="num">${fmt(avg)}</span></span></div>
+    <div class="card daily rise" style="--i:2">
+      <div class="dbars-scroll"><div class="dbars" style="--n:${days.length}"><span class="avg" style="--avg:${Math.min(1, avg / max)}"></span>${bars}</div></div>
+      ${othersSum ? `<button class="others ${sel === 'other' ? 'on' : ''}" data-act="pick-day" data-day="other" aria-expanded="${sel === 'other'}"><span>${othersName}花的（機票、訂金等）</span><b class="num">${fmt(othersSum)}</b>${ICON.chev}</button>` : ''}
+      ${detail}
     </div>
-    <div class="section-title"><span>類別分布</span></div>
-    <div class="card rise" style="--i:2">
-      <div class="donut-wrap">
-        <div class="donut"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="${R}" stroke="var(--surface-2)"/>${arcs}</svg>
-          <div class="center"><small>總支出</small><b class="num">${ntd(t.total)}</b></div></div>
-        <div class="legend">${legend}</div>
-      </div>
-      <div class="rank" style="margin-top:18px">${catRows.map(([name, v], i) => `<div><div class="r-top"><span>${esc(name)}</span><b class="num">${ntd(v)}</b></div>
-        <div class="r-bar"><i style="width:${(v / catRows[0][1]) * 100}%;background:${catColor(name)};animation-delay:${i * 50}ms"></i></div></div>`).join('')}</div>
+    <div class="section-title"><span>類別</span><span class="num">${fmt(total)}</span></div>
+    <div class="card rise" style="--i:3">
+      <div class="stack" aria-hidden="true">${cats.filter(c => c.v > 0).map(c => `<i style="flex-grow:${c.pct};background:${catColor(c.name)}"></i>`).join('')}</div>
+      <div class="cat-rows">${cats.map(c => `<div>${catIco(c.name)}<span class="grow"><b>${esc(c.name)}</b><small>${c.n} 筆</small></span><span class="right num"><b>${fmt(c.v)}</b><small>${Math.round(c.pct)}%</small></span></div>`).join('')}</div>
     </div>
-    <div class="section-title"><span>每日支出</span></div>
-    <div class="card rise" style="--i:3"><div class="bars">${bars}</div></div>
     <div class="section-title"><span>付款方式</span></div>
-    <div class="card rise rank" style="--i:4">${rank(byPay)}</div>
-    ${Object.keys(byCur).length ? `<div class="section-title"><span>外幣花費</span></div>
-      <div class="card rise" style="--i:5">${Object.entries(byCur).map(([c, v]) => `<div class="r-top" style="display:flex;justify-content:space-between;padding:4px 0"><span>${c}</span><b class="num">${fmtCur(v, c)}</b></div>`).join('')}</div>` : ''}
+    <div class="card rise rank" style="--i:4">${pays.map((p, i) => `<div><div class="r-top"><span>${esc(p.name)}</span><b class="num">${fmt(p.v)}</b></div>
+      <div class="r-bar"><i style="width:${pays[0].v ? (p.v / pays[0].v) * 100 : 0}%;animation-delay:${i * 60}ms"></i></div></div>`).join('')}</div>
     <div class="section-title"><span>最大筆支出</span></div>
-    <div class="items rise" style="--i:6">${top.map(itemHtml).join('')}</div>`;
+    <div class="items rise" style="--i:5">${[...list].sort((a, b) => val(b) - val(a)).slice(0, 5).map(itemHtml).join('')}</div>`;
 }
 
 /* ---------- 分帳 ---------- */
@@ -409,7 +427,7 @@ function panelCash(trip) {
     </div>`;
   }).join('<div style="height:12px"></div>');
   const list = xs.map(x => `<button class="item" data-act="edit-exchange" data-id="${esc(x.id)}">
-      <span class="cat-ico" style="--c:#2E6FA7">換</span>
+      <span class="cat-ico" style="--c:#2E6FA7">${TAB_ICON.cash}</span>
       <span class="mid"><span class="title" style="display:block">${fmtCur(x.foreign, x.currency)}</span>
         <span class="sub">${md(x.date)}（${wd(x.date)}）${x.note ? ' · ' + esc(x.note) : ''} · 匯率 ${x.foreign ? (x.twd / x.foreign).toFixed(4) : '-'}</span></span>
       <span class="right num"><span class="a">${ntd(x.twd)}</span></span></button>`).join('');
@@ -444,7 +462,7 @@ function viewSettings() {
   <div class="section-title"><span>類別</span><button class="link" data-act="new-cat">＋ 新增</button></div>
   <div class="list rise" style="--i:1">
     ${cats.map((c, i) => `<div class="row-btn">
-      <span class="cat-ico" style="--c:${c.color}">${esc([...c.name][0])}</span>
+      ${catIco(c.name, c.color)}
       <button class="grow" style="text-align:left" data-act="edit-cat" data-name="${esc(c.name)}"><b>${esc(c.name)}</b><small>${S.all('expenses').filter(e => e.category === c.name).length} 筆</small></button>
       <button class="icon-btn" data-act="cat-move" data-name="${esc(c.name)}" data-dir="-1" ${i === 0 ? 'disabled style="opacity:.25"' : ''} aria-label="上移">${ICON.up}</button>
       <button class="icon-btn" data-act="cat-move" data-name="${esc(c.name)}" data-dir="1" ${i === cats.length - 1 ? 'disabled style="opacity:.25"' : ''} aria-label="下移">${ICON.down}</button>
@@ -485,6 +503,15 @@ function scheduleRender() {
   });
 }
 
+/** 玻璃風格的背景光暈跟著旅程換色；不在旅程頁時用預設顏色 */
+function applyTint() {
+  const r = parseRoute();
+  const trip = r.name === 'trip' && S.get('trips', r.id);
+  root.dataset.page = r.name;
+  ['--tint-a', '--tint-b'].forEach((k, i) => (trip ? root.style.setProperty(k, tripColors(trip.name)[i]) : root.style.removeProperty(k)));
+  root.toggleAttribute('data-tint', !!trip);
+}
+
 /** 上傳狀態只改標籤本身，不重畫整頁 */
 function updateSync() {
   const st = S.status;
@@ -521,15 +548,18 @@ function render({ dir = null, enter = false, page = false, scroll = null, morph 
     // 保留搜尋框的輸入狀態與類別列的捲動位置
     const active = document.activeElement;
     const keep = active && active.id === 'q' ? { pos: active.selectionStart } : null;
-    const filtersX = page ? 0 : $('.filters')?.scrollLeft || 0;
+    const keepX = page ? [] : ['.filters', '.dbars-scroll', '.unit'].map(q => [q, $(q)?.scrollLeft || 0]);
     if (!view) { app.innerHTML = '<main id="view"></main>'; view = $('#view'); }
     view.innerHTML = lastHtml = html;
     updateSync();
+    applyTint();
     view.classList.toggle('animate-in', enter && !animated);
     view.classList.toggle('play', enter);
-    view.classList.toggle('play-page', enter && page);
-    if (filtersX && $('.filters')) $('.filters').scrollLeft = filtersX;
-    const pill = $('.seg .pill', view);
+    keepX.forEach(([q, x]) => { const el = x && $(q); if (el) el.scrollLeft = x; });
+    // 旅程較長、每日圖要左右滑時，一打開先看到今天
+    const now = enter && $(`.db[data-day="${todayStr()}"]`);
+    if (now) { const box = now.closest('.dbars-scroll'); box.scrollLeft = now.offsetLeft - box.clientWidth / 2; }
+    const pill = $('.dock .pill', view);
     if (pill && pillFrom != null) {
       // 膠囊先畫在舊位置，畫面換好後再滑過去
       const to = pill.style.transform;
@@ -588,6 +618,17 @@ function countUp(scope) {
   });
 }
 
+// 往下滑看明細時把「記一筆」縮成小圓鈕，往回滑或到頂端時展開
+const setFab = (mini) => { if (mini) root.dataset.fab = 'mini'; else delete root.dataset.fab; };
+let fabY = 0;
+addEventListener('scroll', () => {
+  const dy = scrollY - fabY;
+  if (scrollY < 40) setFab(false);
+  else if (Math.abs(dy) < 8) return;       // 手指微微晃動不算
+  else setFab(dy > 0);
+  fabY = scrollY;
+}, { passive: true });
+
 // 自己記住每一頁的捲動位置，返回時回到原處
 history.scrollRestoration = 'manual';
 const pageKey = (r) => `${r.name}/${r.id || ''}`;
@@ -596,22 +637,15 @@ function onNavigate() {
   const prev = ui.route;
   const dir = navDir(prev, next);
   const page = !prev || pageKey(prev) !== pageKey(next);
-  if (page) { ui.filterCat = ''; ui.search = ''; }
+  if (page) Object.assign(ui, { filterCat: '', search: '', searchOpen: false, day: null, unit: 'TWD' });
+  setFab(false);
   ui.route = next;
   if (!page) {
     if (!dir) return;
     render({
       dir, enter: true, pillFrom: TABS.indexOf(prev.tab),
-      scroll: () => {
-        // 分頁列是黏在頂部的，要先取消黏住才量得到它原本的位置
-        const seg = $('.seg');
-        if (!seg) return 0;
-        const stick = parseFloat(getComputedStyle(seg).top) || 0;
-        seg.style.position = 'static';
-        const natural = seg.offsetTop;
-        seg.style.position = '';
-        return Math.min(scrollY, Math.max(0, natural - stick));
-      },
+      // 已經捲到下面時，換分頁後從新內容的開頭看起
+      scroll: () => Math.min(scrollY, Math.max(0, ($('.tab-panel')?.offsetTop || 0) - ($('.appbar')?.offsetHeight || 0) - 8)),
     });
     return;
   }
@@ -619,7 +653,7 @@ function onNavigate() {
   let morph = null;
   if (dir === 'forward' && next.name === 'trip' && ui.tapped?.id === next.id) morph = { from: ui.tapped.sel, to: '.summary' };
   if (dir === 'back' && prev.name === 'trip') {
-    const sel = ui.tapped?.id === prev.id ? ui.tapped.sel : `.trip-card[data-id="${CSS.escape(prev.id)}"]`;
+    const sel = ui.tapped?.id === prev.id ? ui.tapped.sel : `:is(.hero, .trip-card)[data-id="${CSS.escape(prev.id)}"]`;
     morph = { from: '.summary', to: sel };
   }
   render({ dir, enter: true, page: true, morph, scroll: dir === 'back' ? ui.scroll[pageKey(next)] || 0 : 0 });
@@ -798,12 +832,12 @@ function openExpense(tripId, id) {
       </div>
     </div>
     <div class="field"><span>類別</span>
-      <div class="chips scroll" id="cats">${cats.map(c => `<button type="button" class="chip cat ${c.name === st.category ? 'on' : ''}" style="--c:${c.color}" data-v="${esc(c.name)}"><i></i>${esc(c.name)}</button>`).join('')}</div>
+      <div class="cat-grid" id="cats">${cats.map(c => `<button type="button" class="cat-btn ${c.name === st.category ? 'on' : ''}" style="--c:${c.color}" data-v="${esc(c.name)}" aria-pressed="${c.name === st.category}">${catIco(c.name, c.color)}<span>${esc(c.name)}</span></button>`).join('')}</div>
     </div>
-    <label class="field"><span>備註</span><input id="note" value="${esc(e?.note || '')}" placeholder="例如：一蘭拉麵" enterkeyhint="done"></label>
-    <div class="grid2">
+    <div class="field"><span>付款方式</span><div class="chips scroll" id="pay"></div></div>
+    <div class="note-date">
+      <label class="field"><span>備註</span><input id="note" value="${esc(e?.note || '')}" placeholder="例如：一蘭拉麵" enterkeyhint="done"></label>
       <label class="field"><span>日期</span><input type="date" id="date" value="${st.date}"></label>
-      <div class="field"><span>付款方式</span><select id="pay"><option value="">未填</option>${pays.map(p => `<option ${p === st.payMethod ? 'selected' : ''}>${esc(p)}</option>`).join('')}<option value="__new">＋ 其他…</option></select></div>
     </div>
     ${hasPeople ? `<div class="card" style="padding:14px;display:grid;gap:14px">
       <div class="field"><span>誰付的</span><div class="chips" id="payer">${ppl.map(p => `<button type="button" class="chip ${(st.payer || ME) === p ? 'on' : ''}" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
@@ -884,19 +918,28 @@ function openExpense(tripId, id) {
     $('#cats', f).addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-v]'); if (!b) return;
       st.category = b.dataset.v;
-      $$('#cats .chip', f).forEach(c => c.classList.toggle('on', c === b));
+      $$('#cats .cat-btn', f).forEach(c => { c.classList.toggle('on', c === b); c.setAttribute('aria-pressed', c === b); });
     });
-    $('#pay', f).addEventListener('change', async (ev) => {
-      if (ev.target.value === '__new') {
-        const pay = ev.target;
+    const drawPays = () => {
+      $('#pay', f).innerHTML = pays.map(p => `<button type="button" class="chip ${p === st.payMethod ? 'on' : ''}" data-v="${esc(p)}" aria-pressed="${p === st.payMethod}">${esc(p)}</button>`).join('')
+        + '<button type="button" class="chip" data-new>＋ 其他</button>';
+    };
+    const showPay = () => { const on = $('#pay .on', f), box = $('#pay', f); if (on) box.scrollLeft = on.offsetLeft - box.offsetLeft - 20; };
+    drawPays();
+    showPay();
+    $('#pay', f).addEventListener('click', async (ev) => {
+      const b = ev.target.closest('button'); if (!b) return;
+      if ('new' in b.dataset) {
         const v = await ask({ title: '新增付款方式', input: '例如：Suica、樂天卡', ok: '新增' });
-        if (v && [...pay.options].some(o => o.value === v)) pay.value = v;
-        else if (v) pay.add(new Option(v, v, true, true), pay.options.length - 1);
-        else pay.value = st.payMethod;
-        st.payMethod = pay.value;
+        if (!v) return;
+        if (!pays.includes(v)) pays.push(v);
+        st.payMethod = v;
+        drawPays();
+        showPay();
         return;
       }
-      st.payMethod = ev.target.value;
+      st.payMethod = b.dataset.v === st.payMethod ? '' : b.dataset.v;      // 再點一次 = 不填
+      $$('#pay [data-v]', f).forEach(c => { const on = c.dataset.v === st.payMethod; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
     });
     if (hasPeople) {
       $('#payer', f).addEventListener('click', (ev) => {
@@ -1299,6 +1342,9 @@ const actions = {
   'new-exchange': (el) => openExchange(el.dataset.trip),
   'edit-exchange': (el) => { const x = S.get('exchanges', el.dataset.id); if (x) openExchange(x.tripId, x.id); },
   'filter': (el) => { ui.filterCat = el.dataset.cat; render(); },
+  'toggle-search': () => { ui.searchOpen = !ui.searchOpen; if (!ui.searchOpen) ui.search = ''; render(); $('#q')?.focus(); },
+  'pick-day': (el) => { ui.day = ui.day === el.dataset.day ? null : el.dataset.day; render(); },
+  'unit': (el) => { ui.unit = el.dataset.v; render(); },
   'close-sheet': () => closeSheet(),
   'new-cat': () => openCategory(),
   'edit-cat': (el) => openCategory(el.dataset.name),
