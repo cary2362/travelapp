@@ -4,7 +4,7 @@ import { computeSplit, people, myShare, parseParticipants, ME } from './split.js
 import { convertImport, csvToExpenses } from './legacy.js';
 import { placeArt } from './places.js';
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -122,13 +122,21 @@ function applyTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 /* ==================== 提示訊息 ==================== */
-function toast(msg, { action, onAction, ms = 3200 } = {}) {
+const TOAST_ICON = {
+  ok: lineIcon('<path d="M5.5 12.5l4.2 4.2L18.5 8"/>'),
+  warn: lineIcon('<path d="M12 6v7.5M12 17.5h.01"/>'),
+  del: lineIcon('<path d="M5 7.5h14M9.5 7.5V5h5v2.5M7 7.5l.8 11.5h8.4L17 7.5"/>'),
+};
+/** 頂部膠囊：從螢幕上緣落下、展開；點一下可以提早收起。kind：ok／warn／del */
+function toast(msg, { kind = 'ok', action, onAction, ms = 3200 } = {}) {
   const root = $('#toast-root');
+  const showing = $('.toast:not(.out)', root);      // 前一則還在時直接換內容，不重新落下
   root.innerHTML = '';
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
+  el.className = `toast ${kind}${showing ? ' again' : ''}`;
+  el.innerHTML = `<div class="island"><i>${TOAST_ICON[kind]}</i><span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}</div>`;
   root.appendChild(el);
+  el.addEventListener('click', (ev) => { if (!ev.target.closest('button')) hide(); });
   let done = false;
   const hide = () => { if (done) return; done = true; el.classList.add('out'); setTimeout(() => el.remove(), 260); };
   if (action) el.querySelector('button').onclick = () => { onAction?.(); hide(); };
@@ -510,7 +518,6 @@ function scheduleRender() {
 function applyTint() {
   const r = parseRoute();
   const trip = r.name === 'trip' && S.get('trips', r.id);
-  root.dataset.page = r.name;
   ['--tint-a', '--tint-b'].forEach((k, i) => (trip ? root.style.setProperty(k, tripColors(trip.name)[i]) : root.style.removeProperty(k)));
   root.toggleAttribute('data-tint', !!trip);
 }
@@ -552,8 +559,14 @@ function render({ dir = null, enter = false, page = false, scroll = null, morph 
     const active = document.activeElement;
     const keep = active && active.id === 'q' ? { pos: active.selectionStart } : null;
     const keepX = page ? [] : ['.filters', '.dbars-scroll', '.unit'].map(q => [q, $(q)?.scrollLeft || 0]);
+    // 同一個畫面更新時，記住剛剛顯示的總額和還在跑的光邊
+    const stay = !dir && !page;
+    const oldCount = stay ? $('[data-count]') : null;
+    const oldValue = oldCount && (oldCount.rollFrom ?? +oldCount.dataset.count);
+    const light = stay ? $('.beam') : null;
     if (!view) { app.innerHTML = '<main id="view"></main>'; view = $('#view'); }
     view.innerHTML = lastHtml = html;
+    if (light) $('.summary', view)?.prepend(light);
     updateSync();
     applyTint();
     view.classList.toggle('animate-in', enter && !animated);
@@ -571,7 +584,9 @@ function render({ dir = null, enter = false, page = false, scroll = null, morph 
     }
     if (keep) { const q = $('#q'); q?.focus(); try { q?.setSelectionRange(keep.pos, keep.pos); } catch { /* ignore */ } }
     if (scroll != null) scrollTo(0, typeof scroll === 'function' ? scroll() : scroll);
-    if (enter && page) countUp(view);
+    const count = $('[data-count]', view);
+    if (count && enter && page) rollNumber(count, 0);
+    else if (count && oldValue != null && oldValue !== +count.dataset.count) rollNumber(count, oldValue, true);
   };
 
   if (!animated) {
@@ -606,19 +621,50 @@ function render({ dir = null, enter = false, page = false, scroll = null, morph 
   });
 }
 
-function countUp(scope) {
-  if (reduceMotion()) return;
-  $$('[data-count]', scope).forEach(el => {
-    const target = +el.dataset.count;
-    if (!target) return;
-    const t0 = performance.now(), dur = 700;
-    const step = (now) => {
-      const p = Math.min(1, Math.max(0, (now - t0) / dur));
-      el.textContent = ntd(target * (1 - Math.pow(1 - p, 3)));
-      if (p < 1 && el.isConnected) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
+/** 等底部面板收好、看得到卡片了再執行 */
+const afterSheet = (fn) => setTimeout(() => (sheetOpen() ? afterSheet(fn) : fn()), sheetOpen() ? 50 : 200);
+
+/**
+ * 總額滾動：每一位數字像里程表一樣轉到新的值。只是畫面效果，轉完就換回一般文字。
+ * wait：先停在舊的數字，等面板收好再開始轉
+ */
+function rollNumber(el, from, wait = false) {
+  const to = +el.dataset.count;
+  if (reduceMotion() || !el.animate) return;
+  const text = ntd(to);
+  const old = ntd(from).replace(/\D/g, '');
+  const h = parseFloat(getComputedStyle(el).lineHeight);
+  const up = to >= from;
+  let k = text.replace(/\D/g, '').length;      // 從右邊數第幾位
+  const steps = [];
+  el.innerHTML = `<span class="roll" style="--h:${h}px">${[...text].map(c => {
+    if (!/\d/.test(c)) return `<span>${c}</span>`;
+    const a = +(old[old.length - k--] || 0), b = +c;
+    const n = up ? (b - a + 10) % 10 : (a - b + 10) % 10;
+    steps.push(n);
+    return `<span class="rd"><span class="rc">${Array.from({ length: n + 1 }, (_, x) => `<i>${(a + (up ? x : -x) + 10) % 10}</i>`).join('')}</span></span>`;
+  }).join('')}</span>`;
+  el.rollFrom = from;
+  const start = () => {
+    if (!el.isConnected) return;
+    delete el.rollFrom;
+    const runs = $$('.rc', el).map((col, x) => col.animate(
+      [{ transform: 'none' }, { transform: `translateY(${-steps[x] * h}px)` }],
+      { duration: 620 + 50 * x, delay: 30 * x, easing: 'cubic-bezier(.22, .9, .24, 1)', fill: 'both' }).finished);
+    Promise.all(runs).then(() => { el.textContent = text; }).catch(() => { /* 換畫面時中斷，屬正常情況 */ });
+  };
+  if (wait) afterSheet(start); else start();
+}
+
+/** 記好一筆後，一道光沿著總支出卡的邊框繞一圈 */
+function beam() {
+  const card = $('.summary');
+  if (!card || reduceMotion()) return;
+  $('.beam', card)?.remove();
+  const el = document.createElement('span');
+  el.className = 'beam';
+  el.addEventListener('animationend', () => el.remove());
+  card.prepend(el);
 }
 
 // 往下滑看明細時把「記一筆」縮成小圓鈕，往回滑或到頂端時展開
@@ -966,14 +1012,14 @@ function openExpense(tripId, id) {
       const backup = { ...e };
       S.remove('expenses', e.id);
       await closeSheet();
-      toast('已刪除一筆支出', { action: '復原', onAction: () => S.bulk([{ type: 'put', c: 'expenses', obj: backup, keepTime: true }]) });
+      toast('已刪除一筆支出', { kind: 'del', action: '復原', onAction: () => S.bulk([{ type: 'put', c: 'expenses', obj: backup, keepTime: true }]) });
     });
 
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const amount = evalAmount(amtEl.value);
-      if (!(amount > 0)) { toast('請輸入金額'); amtEl.focus(); return; }
-      if (st.currency !== 'TWD' && !(st.rate > 0)) { toast('還沒有匯率，請稍候或手動輸入'); reveal($('#rate-edit', f), true); return; }
+      if (!(amount > 0)) { toast('請輸入金額', { kind: 'warn' }); amtEl.focus(); return; }
+      if (st.currency !== 'TWD' && !(st.rate > 0)) { toast('還沒有匯率，請稍候或手動輸入', { kind: 'warn' }); reveal($('#rate-edit', f), true); return; }
       let note = $('#note', f).value.trim();
       let split = st.split;
       if (/\(分\)|（分）/.test(note)) { split = true; note = note.replace(/\(分\)|（分）/g, '').trim(); }
@@ -1000,6 +1046,7 @@ function openExpense(tripId, id) {
       prefs.set('pay:' + tripId, st.payMethod);
       await closeSheet();
       toast(e ? '已更新' : `已記下 ${st.currency === 'TWD' ? ntd(amount) : fmtCur(amount, st.currency)}`);
+      afterSheet(beam);
     });
 
     if (e) updateConv(); else loadRate();
@@ -1069,7 +1116,7 @@ function openTrip(id) {
       ]);
       await closeSheet();
       go('#/');
-      toast('已刪除旅程');
+      toast('已刪除旅程', { kind: 'del' });
     });
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1123,12 +1170,12 @@ function openExchange(tripId, id) {
       const backup = { ...x };
       S.remove('exchanges', x.id);
       await closeSheet();
-      toast('已刪除換匯紀錄', { action: '復原', onAction: () => S.bulk([{ type: 'put', c: 'exchanges', obj: backup, keepTime: true }]) });
+      toast('已刪除換匯紀錄', { kind: 'del', action: '復原', onAction: () => S.bulk([{ type: 'put', c: 'exchanges', obj: backup, keepTime: true }]) });
     });
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const foreign = evalAmount($('#foreign', f).value), twd = evalAmount($('#twd', f).value);
-      if (!(foreign > 0) || !(twd > 0)) { toast('請填寫外幣和台幣金額'); return; }
+      if (!(foreign > 0) || !(twd > 0)) { toast('請填寫外幣和台幣金額', { kind: 'warn' }); return; }
       S.put('exchanges', { ...(x || {}), tripId, date: $('#date', f).value, currency: $('#cur', f).value, foreign, twd, note: $('#xnote', f).value.trim() });
       await closeSheet();
       toast('已儲存換匯紀錄');
@@ -1162,7 +1209,7 @@ function openCategory(name) {
     $('#sw', f).addEventListener('click', (ev) => { const b = ev.target.closest('[data-v]'); if (b) pick(b.dataset.v); });
     $('#cpick', f).addEventListener('input', (ev) => pick(ev.target.value));
     $('#del', f)?.addEventListener('click', async () => {
-      if (cats.length <= 1) { toast('至少要留一個類別'); return; }
+      if (cats.length <= 1) { toast('至少要留一個類別', { kind: 'warn' }); return; }
       let target = '其他';
       if (used.length && c.name === '其他') {
         // 「其他」是別的類別刪除後的去處，刪它自己時要另外選一個
@@ -1177,13 +1224,13 @@ function openCategory(name) {
       }
       S.bulk(ops);
       await closeSheet();
-      toast(used.length ? `已刪除類別，${used.length} 筆支出移到「${target}」` : '已刪除類別');
+      toast(used.length ? `已刪除類別，${used.length} 筆支出移到「${target}」` : '已刪除類別', { kind: 'del' });
     });
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const nm = $('#cname', f).value.trim();
       if (!nm) return;
-      if (cats.some(x => x.name === nm && x !== c)) { toast('已經有這個類別了'); return; }
+      if (cats.some(x => x.name === nm && x !== c)) { toast('已經有這個類別了', { kind: 'warn' }); return; }
       ensureCats();
       const ops = [{ type: 'put', c: 'categories', obj: { ...(c || { id: S.newId('cat_'), order: Math.max(0, ...cats.map(x => x.order || 0)) + 1 }), name: nm, color } }];
       if (c && c.name !== nm) used.forEach(e => ops.push({ type: 'put', c: 'expenses', obj: { ...e, category: nm } }));
@@ -1238,7 +1285,7 @@ async function importJson() {
   const file = await pickFile('.json,application/json');
   if (!file) return;
   let parsed;
-  try { parsed = convertImport(JSON.parse(await file.text())); } catch (e) { toast('讀取失敗：' + e.message); return; }
+  try { parsed = convertImport(JSON.parse(await file.text())); } catch (e) { toast('讀取失敗：' + e.message, { kind: 'warn' }); return; }
   const exist = (c, arr) => arr.filter(o => S.get(c, o.id)).length;
   const dup = exist('trips', parsed.trips) + exist('expenses', parsed.expenses);
   openSheet(`${sheetHead('確認匯入')}
@@ -1285,7 +1332,7 @@ function importResultHtml(count, noRate, errors) {
 }
 async function importCsv() {
   const trips = sortedTrips();
-  if (!trips.length) { toast('請先建立旅程'); return; }
+  if (!trips.length) { toast('請先建立旅程', { kind: 'warn' }); return; }
   openSheet(`${sheetHead('從 CSV 匯入支出')}
     <div class="form">
       <label class="field"><span>匯入到哪趟旅程</span><select id="ctrip">${trips.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
@@ -1328,14 +1375,14 @@ async function importCsv() {
       const showResult = () => openSheet(importResultHtml(count, noRate, res.errors), (s) => { $('#done', s).addEventListener('click', finish); });
       // 處理途中面板已經被關掉時，不要蓋掉使用者正在看的畫面
       if (sheet.isConnected && !sheet.inert) showResult();
-      else toast(`匯入 ${count} 筆，${noRate.length + res.errors.length} 筆沒有匯入`, { action: '查看', onAction: showResult, ms: 8000 });
+      else toast(`匯入 ${count} 筆，${noRate.length + res.errors.length} 筆沒有匯入`, { kind: 'warn', action: '查看', onAction: showResult, ms: 8000 });
     });
   });
 }
 
 /* ==================== 事件 ==================== */
 const actions = {
-  'signin': async () => { try { await S.signIn(); } catch (e) { toast('登入失敗：' + (e.code || e.message)); } },
+  'signin': async () => { try { await S.signIn(); } catch (e) { toast('登入失敗：' + (e.code || e.message), { kind: 'warn' }); } },
   'signout': async () => { if (await ask({ title: '要登出嗎？', message: S.status.pending ? '還有資料沒上傳完，建議等右上角顯示「已同步」再登出。' : '資料會保留在雲端，下次登入就看得到。', ok: '登出', danger: S.status.pending })) S.signOut(); },
   'open-trip': (el) => go('#/trip/' + encodeURIComponent(el.dataset.id)),
   'new-trip': () => openTrip(),
@@ -1382,7 +1429,7 @@ addEventListener('hashchange', () => {
 
 /* ==================== 啟動 ==================== */
 applyTheme();
-S.onError((e) => { console.error(e); toast('同步出錯：' + (e.code || e.message || e), { ms: 5000 }); });
+S.onError((e) => { console.error(e); toast('同步出錯：' + (e.code || e.message || e), { kind: 'warn', ms: 5000 }); });
 S.subscribe(scheduleRender);
 S.init((user) => {
   authed = !!user;
