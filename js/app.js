@@ -2,6 +2,7 @@ import * as S from './store.js';
 import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
+import { placeArt } from './places.js';
 
 const APP_VERSION = '2.3.0';
 
@@ -188,6 +189,7 @@ function viewHome() {
     const inTrip = active.start <= today;
     const tag = inTrip ? `旅行中 · Day ${dayDiff(active.start, today) + 1}` : `倒數 ${dayDiff(today, active.start)} 天`;
     hero = `<a class="hero rise" style="--i:0;--g:${gradient(active.name)};display:block;text-decoration:none" href="#/trip/${encodeURIComponent(active.id)}" data-id="${esc(active.id)}">
+      ${placeArt(active.name, active.currency)}
       <span class="tag">${tag}</span>
       <h2>${esc(active.name)}</h2>
       <div class="sub">${md(active.start)} – ${md(active.end)} · ${tripDays(active)} 天${active.members?.length ? ` · ${active.members.length + 1} 人` : ''} · ${t.count} 筆</div>
@@ -246,6 +248,7 @@ function viewTrip(r) {
       <div class="total num" style="--len:${ntd(t.total).length}" data-count="${Math.round(t.total)}">${ntd(t.total)}</div>
       <div class="row"><span>${trip.members?.length ? `我的負擔 <b class="num">${ntd(t.mine)}</b>` : `<b class="num">${t.count}</b> 筆`}</span>${trip.budget > 0 ? `<span>${budgetLeft(trip, t.total)}</span>` : ''}</div>
     </div>
+    ${placeArt(trip.name, trip.currency)}
     ${ring}
   </section>
   <div class="tab-panel">${panel}</div>

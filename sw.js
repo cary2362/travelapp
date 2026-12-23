@@ -4,7 +4,7 @@
 const CACHE = 'travelapp-v2.3.0';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
-  './js/app.js', './js/store.js', './js/config.js', './js/rates.js', './js/split.js', './js/legacy.js',
+  './js/app.js', './js/store.js', './js/config.js', './js/rates.js', './js/split.js', './js/legacy.js', './js/places.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
