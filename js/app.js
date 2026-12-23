@@ -3,7 +3,7 @@ import { fetchRate, todayStr } from './rates.js';
 import { computeSplit, people, myShare, parseParticipants, ME } from './split.js';
 import { convertImport, csvToExpenses } from './legacy.js';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -716,20 +716,21 @@ function reveal(el, show) {
 }
 
 /* ==================== 對話框 ==================== */
-/** 取代 confirm / prompt。一般：回傳 true / false；有 input：回傳文字或 null */
-function ask({ title, message = '', ok = '確定', danger = false, input = null }) {
+/** 取代 confirm / prompt。一般：回傳 true / false；有 input：回傳文字或 null；有 select（選項陣列）：回傳選到的項目或 null */
+function ask({ title, message = '', ok = '確定', danger = false, input = null, select = null }) {
   return new Promise((res) => {
     const d = document.createElement('dialog');
     d.className = 'alert';
     d.setAttribute('aria-label', title);
     d.innerHTML = `<form><h3>${esc(title)}</h3>${message ? `<p>${esc(message)}</p>` : ''}
       ${input ? `<input class="input" placeholder="${esc(input)}" autocomplete="off" maxlength="20" enterkeyhint="done">` : ''}
+      ${select ? `<select class="input" aria-label="${esc(message || title)}">${select.map(o => `<option>${esc(o)}</option>`).join('')}</select>` : ''}
       <div class="alert-btns"><button type="button" class="btn" ${input ? '' : 'autofocus'}>取消</button><button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
     let done = false;
     const finish = (yes) => {
       if (done) return;
       done = true;
-      const val = input ? (yes && $('input', d).value.trim()) || null : yes;
+      const val = input ? (yes && $('input', d).value.trim()) || null : select ? (yes ? $('select', d).value : null) : yes;
       const remove = () => { d.close(); d.remove(); res(val); };
       if (reduceMotion() || !d.open) { remove(); return; }
       d.classList.add('out');
@@ -1116,16 +1117,21 @@ function openCategory(name) {
     $('#cpick', f).addEventListener('input', (ev) => pick(ev.target.value));
     $('#del', f)?.addEventListener('click', async () => {
       if (cats.length <= 1) { toast('至少要留一個類別'); return; }
-      if (used.length && !await ask({ title: `刪除「${c.name}」？`, message: `有 ${used.length} 筆支出使用這個類別，刪除後會改成「其他」。`, ok: '刪除', danger: true })) return;
+      let target = '其他';
+      if (used.length && c.name === '其他') {
+        // 「其他」是別的類別刪除後的去處，刪它自己時要另外選一個
+        target = await ask({ title: '刪除「其他」？', message: `裡面有 ${used.length} 筆支出，要移到哪個類別？`, select: cats.filter(x => x !== c).map(x => x.name), ok: '移動並刪除', danger: true });
+        if (!target) return;
+      } else if (used.length && !await ask({ title: `刪除「${c.name}」？`, message: `有 ${used.length} 筆支出使用這個類別，刪除後會改成「其他」。`, ok: '刪除', danger: true })) return;
       ensureCats();
       const ops = [{ type: 'del', c: 'categories', id: c.id }];
       if (used.length) {
-        if (!cats.find(x => x.name === '其他')) ops.push({ type: 'put', c: 'categories', obj: { id: 'cat_other', name: '其他', color: '#8A8F98', order: 99 } });
-        used.forEach(e => ops.push({ type: 'put', c: 'expenses', obj: { ...e, category: '其他' } }));
+        if (!cats.find(x => x.name === target)) ops.push({ type: 'put', c: 'categories', obj: { id: 'cat_other', name: '其他', color: '#8A8F98', order: 99 } });
+        used.forEach(e => ops.push({ type: 'put', c: 'expenses', obj: { ...e, category: target } }));
       }
       S.bulk(ops);
       await closeSheet();
-      toast('已刪除類別');
+      toast(used.length ? `已刪除類別，${used.length} 筆支出移到「${target}」` : '已刪除類別');
     });
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1215,6 +1221,22 @@ async function importJson() {
     });
   });
 }
+/** CSV 有沒匯入的列時，列出是哪些 */
+function importResultHtml(count, noRate, errors) {
+  const block = (title, rows) => rows.length ? `<div class="card"><b>${title}</b>
+        <div class="muted" style="margin-top:8px;line-height:1.8;overflow-wrap:anywhere">${rows.map(esc).join('<br>')}</div></div>` : '';
+  const tip = count
+    ? '請到旅程裡手動補記。不要重新匯入同一份 CSV，已經匯入的會變成兩筆。'
+    : '修正後可以再匯入一次；缺匯率的可以連上網路再試，或在 CSV 加上「匯率」欄。';
+  return `${sheetHead('匯入結果')}
+    <div class="form">
+      <div>${count ? `已匯入 <b class="num">${count}</b> 筆支出` : '沒有匯入任何支出'}</div>
+      ${block(`抓不到匯率，沒有匯入（${noRate.length} 筆）`, noRate.map(r => `${r.date}　${fmtCur(r.amount, r.currency)}　${r.note || r.category}`))}
+      ${block(`格式不對，沒有匯入（${errors.length} 列）`, errors)}
+      <p class="muted" style="margin:0;font-size:13px;line-height:1.7">${tip}</p>
+      <button type="button" class="btn primary block" id="done">${count ? '前往旅程' : '關閉'}</button>
+    </div>`;
+}
 async function importCsv() {
   const trips = sortedTrips();
   if (!trips.length) { toast('請先建立旅程'); return; }
@@ -1235,11 +1257,16 @@ async function importCsv() {
       msg.textContent = `處理 ${res.rows.length} 筆，抓取匯率中…`;
       const ops = [];
       const catNames = categories().map(c => c.name);
+      const noRate = [];
       for (const r of res.rows) {
         let rate = r.rate, rateSource = rate > 0 ? '匯入' : '';
         if (!(rate > 0)) {
           if (r.currency === 'TWD') { rate = 1; rateSource = 'TWD'; }
-          else { const fx = await fetchRate(r.currency, r.date); rate = fx?.rate || 0; rateSource = fx?.source || '缺匯率'; if (!fx) res.errors.push(`${r.date} ${r.currency} 抓不到匯率`); }
+          else {
+            const fx = await fetchRate(r.currency, r.date);
+            if (!fx) { noRate.push(r); continue; }     // 沒有匯率就不存，避免以 NT$0 算進總額
+            rate = fx.rate; rateSource = fx.source;
+          }
         }
         if (!catNames.includes(r.category)) {
           catNames.push(r.category);
@@ -1249,9 +1276,13 @@ async function importCsv() {
         ops.push({ type: 'put', c: 'expenses', obj: { ...r, tripId, rate, rateSource, twd: round2(r.amount * rate) } });
       }
       S.bulk(ops);
-      await closeSheet();
-      go('#/trip/' + encodeURIComponent(tripId));
-      toast(`匯入 ${res.rows.length} 筆${res.errors.length ? `，${res.errors.length} 個問題：${res.errors[0]}` : ''}`, { ms: 6000 });
+      const count = res.rows.length - noRate.length;
+      const finish = async () => { await closeSheet(); if (count) go('#/trip/' + encodeURIComponent(tripId)); };
+      if (!noRate.length && !res.errors.length) { await finish(); toast(`匯入 ${count} 筆`); return; }
+      const showResult = () => openSheet(importResultHtml(count, noRate, res.errors), (s) => { $('#done', s).addEventListener('click', finish); });
+      // 處理途中面板已經被關掉時，不要蓋掉使用者正在看的畫面
+      if (sheet.isConnected && !sheet.inert) showResult();
+      else toast(`匯入 ${count} 筆，${noRate.length + res.errors.length} 筆沒有匯入`, { action: '查看', onAction: showResult, ms: 8000 });
     });
   });
 }
