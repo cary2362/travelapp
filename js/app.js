@@ -4,7 +4,7 @@ import { computeSplit, people, myShare, parseParticipants, ME } from './split.js
 import { convertImport, csvToExpenses } from './legacy.js';
 import { placeArt } from './places.js';
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 
 /* ==================== 常數 ==================== */
 const CURRENCIES = ['JPY', 'TWD', 'KRW', 'USD', 'EUR', 'THB', 'HKD', 'CNY', 'SGD', 'VND', 'GBP', 'AUD', 'MYR', 'PHP', 'IDR', 'CAD', 'NZD', 'CHF', 'MOP'];
@@ -110,6 +110,12 @@ const tripDays = (t) => (t.start && t.end ? dayDiff(t.start, t.end) + 1 : 0);
 const budgetLeft = (trip, total) => `${total > trip.budget ? '超支' : '預算剩'} <b class="num">${ntd(Math.abs(trip.budget - total))}</b>`;
 
 /* ==================== 主題 ==================== */
+const THEMES = { auto: '跟隨系統', light: '淺色', dark: '深色' };
+const THEME_ICON = {
+  auto: lineIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>'),
+  light: lineIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
+  dark: lineIcon('<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>'),
+};
 function applyTheme() {
   const pref = prefs.get('theme', 'auto');
   const dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -187,6 +193,7 @@ function viewHome() {
     return `<header class="appbar"><h1><span class="eyebrow">旅帳</span>我的旅程</h1>${syncPill()}</header>
       <div class="splash" style="min-height:60dvh"><div class="splash-mark">旅</div></div>`;
   }
+  const theme = prefs.get('theme', 'auto');
   const trips = sortedTrips();
   const today = todayStr();
   const active = trips.find(t => t.start <= today && today <= t.end)
@@ -223,6 +230,7 @@ function viewHome() {
   <header class="appbar">
     <h1><span class="eyebrow">旅帳</span>我的旅程</h1>
     ${syncPill()}
+    <button class="icon-btn theme-btn" data-act="next-theme" aria-label="外觀：${THEMES[theme]}（點一下切換）">${THEME_ICON[theme]}</button>
     <a class="icon-btn" href="#/settings" aria-label="設定">${ICON.gear}</a>
   </header>
   ${hero}
@@ -490,7 +498,7 @@ function viewSettings() {
 
   <div class="section-title"><span>外觀</span></div>
   <div class="card rise" style="--i:3;padding:14px">
-    <div class="field"><span>顏色</span><div class="chips">${[['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([k, l]) => `<button class="chip ${theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="field"><span>顏色</span><div class="chips">${Object.entries(THEMES).map(([k, l]) => `<button class="chip ${theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></div>
     <div class="field" style="margin-top:14px"><span>風格</span><div class="chips">${[['glass', '玻璃'], ['classic', '經典']].map(([k, l]) => `<button class="chip ${prefs.get('style', 'glass') === k ? 'on' : ''}" data-act="style" data-v="${k}">${l}</button>`).join('')}</div></div>
   </div>
 
@@ -1399,6 +1407,14 @@ const actions = {
   'new-cat': () => openCategory(),
   'edit-cat': (el) => openCategory(el.dataset.name),
   'cat-move': (el) => moveCategory(el.dataset.name, +el.dataset.dir),
+  // 首頁的外觀鈕：跟隨系統 → 淺色 → 深色 輪流切換
+  'next-theme': () => {
+    const order = Object.keys(THEMES);
+    const next = order[(order.indexOf(prefs.get('theme', 'auto')) + 1) % order.length];
+    prefs.set('theme', next);
+    render({ dir: 'fade', before: applyTheme });
+    toast(`外觀：${THEMES[next]}${next === 'auto' ? `（目前${matchMedia('(prefers-color-scheme: dark)').matches ? '深色' : '淺色'}）` : ''}`, { ms: 1800 });
+  },
   'theme': (el) => { prefs.set('theme', el.dataset.v); render({ dir: 'fade', before: applyTheme }); },
   'style': (el) => { prefs.set('style', el.dataset.v); render({ dir: 'fade', before: applyTheme }); },
   'import-json': importJson,
